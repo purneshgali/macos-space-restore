@@ -12,7 +12,7 @@ Report the counts and explain [how matching works](README.md#what-to-expect). St
 
 ## 2. Save the layout
 
-Arrange the windows to keep. From the repo root, run each command separately.
+Arrange the windows to keep. Run each command separately from the project folder. **Homebrew users** can run these commands anywhere by replacing `./scripts/setup.sh` with `macos-space-restore`, starting with `macos-space-restore install`.
 
 ```sh
 ./scripts/setup.sh install
@@ -46,7 +46,7 @@ Run the following actions with `./scripts/setup.sh ACTION`.
 - **Login** — Only after a successful test and explicit approval, run `enable-login`. Let macOS reopen apps.
 - **Daily use** — Use `restore` while loaded. Use `stop` to pause and `start` to resume.
 - **Recapture** — Stop first. With permission, move `layout.json` to a private backup. Arrange windows, then run `capture` and `start`.
-- **Upgrade** — Uninstall first and keep the layout. Build from a fresh checkout. Repeat setup without `capture` and approve the new build.
+- **Upgrade** — Remove the helper as described below and keep the layout. Run `brew upgrade macos-space-restore` or build from a fresh checkout. Repeat setup without `capture` and approve the new build.
 - **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Remove Accessibility access and trash only the installed Space Restore app. Keep the data folder unless the user requests deletion.
 
 The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and a plain-text layout listing app IDs and window positions. Uninstall keeps it by default. Disable login before removing it.

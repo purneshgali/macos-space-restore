@@ -16,6 +16,19 @@ Ask before installing, moving windows or enabling login. I'll grant Accessibilit
 Keep my layout private. Tell me what you verified and how to uninstall.
 ```
 
+## Install with Homebrew
+
+Use one active screen and a regular desktop. Stop if another layout manager is running.
+
+```sh
+brew install purneshgali/tap/macos-space-restore
+macos-space-restore preview
+```
+
+Homebrew builds from source with Xcode Command Line Tools. Preview counts windows without moving them. If the counts look right, [finish setup](SETUP-FOR-AGENTS.md#2-save-the-layout). Use `macos-space-restore` in place of `./scripts/setup.sh` for every step.
+
+The app in `~/Applications` is a separate copy. [Remove the helper](SETUP-FOR-AGENTS.md#4-keep-or-remove) before running `brew uninstall macos-space-restore`. For updates, see the same guide.
+
 ## Try it without moving windows
 
 Review the source and scripts first. Use one screen and a regular desktop. Stop if another layout manager is active. From the project folder, build with Xcode Command Line Tools.
