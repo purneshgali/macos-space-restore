@@ -1,0 +1,299 @@
+import Cocoa
+
+// These undocumented interfaces can change between macOS versions.
+@_silgen_name("CGSMainConnectionID") func connection() -> Int32
+@_silgen_name("CGSCopyManagedDisplaySpaces") func displays(_ c: Int32) -> NSArray?
+@_silgen_name("CGSCopySpacesForWindows") func spaces(_ c: Int32, _ mask: Int32, _ windows: NSArray)
+  -> NSArray?
+@_silgen_name("_AXUIElementGetWindow") func windowNumber(
+  _ element: AXUIElement, _ id: UnsafeMutablePointer<UInt32>
+) -> Int32
+@_silgen_name("requestMove") func requestMove(_ n: UInt32, _ d: UInt64) -> Int32
+
+struct Slot: Codable {
+  let bundle: String
+  let desktop: Int
+  let portion: CGRect
+  init(bundle: String, desktop: Int, rect: CGRect, screen: CGRect) {
+    self.bundle = bundle
+    self.desktop = desktop
+    portion = CGRect(
+      x: (rect.minX - screen.minX) / screen.width, y: (rect.minY - screen.minY) / screen.height,
+      width: rect.width / screen.width, height: rect.height / screen.height)
+  }
+  func target(_ b: CGRect) -> CGRect {
+    let x = (portion.minX * b.width).rounded()
+    let y = (portion.minY * b.height).rounded()
+    let w = min(b.width, max(200, (portion.maxX * b.width).rounded() - x))
+    let h = min(b.height, max(150, (portion.maxY * b.height).rounded() - y))
+    return CGRect(
+      x: b.minX + max(0, min(x, b.width - w)), y: b.minY + max(0, min(y, b.height - h)), width: w,
+      height: h)
+  }
+}
+struct Window {
+  let id: UInt32, pid: Int32, bundle: String, desktop: Int, rect: CGRect
+  var key: String { "\(pid)-\(id)" }
+}
+struct Snapshot {
+  let screen: CGRect, ids: [Int], active: Int, windows: [Window]
+}
+struct Failure: Error, CustomStringConvertible {
+  let description: String
+  init(_ message: String) { description = message }
+}
+func scan() throws -> Snapshot {
+  let c = connection()
+  guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
+    let groups = displays(c) as? [[String: Any]], groups.count == 1, let g = groups.first
+  else { throw Failure("Use a single active display. No changes made.") }
+  let ids = (g["Spaces"] as? [[String: Any]] ?? []).filter { ($0["type"] as? Int) == 0 }.compactMap
+  { $0["id64"] as? Int }
+  guard let active = (g["Current Space"] as? [String: Any])?["id64"] as? Int,
+    let index = ids.firstIndex(of: active)
+  else { throw Failure("Switch to a regular desktop first.") }
+  let f = screen.visibleFrame
+  let bounds = CGRect(x: f.minX, y: screen.frame.maxY - f.maxY, width: f.width, height: f.height)
+  let running = NSWorkspace.shared.runningApplications
+  var windows = [Window]()
+  for row in CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], 0)
+    as? [[String: Any]] ?? []
+  {
+    guard row["kCGWindowLayer"] as? Int == 0, let pid = row["kCGWindowOwnerPID"] as? Int32,
+      let app = running.first(where: {
+        $0.processIdentifier == pid && $0.activationPolicy == .regular
+      })?.bundleIdentifier,
+      let id = row["kCGWindowNumber"] as? UInt32,
+      let data = row["kCGWindowBounds"] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: data),
+      eligible(rect, alpha: row["kCGWindowAlpha"] as? Double ?? 1, screen: bounds),
+      let list = spaces(c, 7, [id]) as? [Int], list.count == 1,
+      let pos = ids.firstIndex(of: list[0])
+    else { continue }
+    windows.append(Window(id: id, pid: pid, bundle: app, desktop: pos + 1, rect: rect))
+  }
+  return Snapshot(screen: bounds, ids: ids, active: index + 1, windows: windows)
+}
+func eligible(_ rect: CGRect, alpha: Double, screen: CGRect) -> Bool {
+  alpha > 0 && rect.height >= 150 && rect.width >= 200 && rect.intersects(screen)
+}
+func near(_ a: CGRect, _ b: CGRect) -> Bool {
+  abs(a.minX - b.minX) <= 2 && abs(a.minY - b.minY) <= 2 && abs(a.width - b.width) <= 2
+    && abs(a.height - b.height) <= 2
+}
+func attribute(_ e: AXUIElement, _ key: String) -> AnyObject? {
+  var result: CFTypeRef?
+  AXUIElementCopyAttributeValue(e, key as CFString, &result)
+  return result
+}
+func resize(_ window: Window, _ target: CGRect, _ screen: CGRect) -> Bool {
+  let ax = AXUIElementCreateApplication(window.pid)
+  AXUIElementSetMessagingTimeout(ax, 0.5)
+  guard
+    let e = (attribute(ax, "AXWindows") as? [AXUIElement])?.first(where: {
+      var n: UInt32 = 0
+      return windowNumber($0, &n) == 0 && n == window.id
+    }), attribute(e, "AXMinimized") as? Bool != true, attribute(e, "AXFullScreen") as? Bool != true,
+    attribute(e, "AXSubrole") as? String == "AXStandardWindow"
+  else { return false }
+  // Some apps clamp growth at the current screen edge.
+  var origin = target.origin
+  _ = AXUIElementSetAttributeValue(e, "AXPosition" as CFString, AXValueCreate(.cgPoint, &origin)!)
+  var size = target.size
+  let set = AXUIElementSetAttributeValue(e, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!)
+  if let value = attribute(e, "AXSize"), CFGetTypeID(value) == AXValueGetTypeID() {
+    AXValueGetValue(value as! AXValue, .cgSize, &size)
+  }
+  var point = CGPoint(
+    x: max(screen.minX, min(target.minX, screen.maxX - size.width)),
+    y: max(screen.minY, min(target.minY, screen.maxY - size.height)))
+  let moved = AXUIElementSetAttributeValue(
+    e, "AXPosition" as CFString, AXValueCreate(.cgPoint, &point)!)
+  return moved == .success && set == .success
+}
+
+// For multiple windows, only match a unique pair on the same Space.
+// Never guess which of several browser windows should move to another desktop.
+func match(_ slot: Slot, _ saved: [Slot], _ current: [Window]) -> Window? {
+  let candidates = current.filter { $0.bundle == slot.bundle }
+  let same = saved.filter { $0.bundle == slot.bundle }
+  if same.count == 1 && candidates.count == 1 { return candidates.first }
+  let here = candidates.filter { $0.desktop == slot.desktop }
+  guard here.count == 1 && same.filter({ $0.desktop == slot.desktop }).count == 1 else {
+    return nil
+  }
+  return here.first
+}
+let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+  "Library/Application Support/macOS Space Restore")
+let file = dir.appendingPathComponent("layout.json")
+// Admit windows during startup. Pending windows on unvisited Spaces stay eligible.
+struct Pass {
+  let deadline = Date().addingTimeInterval(120)
+  var admitted = Set<String>()
+  var finished = [String: String]()
+  var requested = Set<String>()
+  mutating func admit(_ key: String, at time: Date) -> Bool {
+    if time <= deadline { admitted.insert(key) }
+    return admitted.contains(key)
+  }
+}
+var pass = Pass()
+func report(_ text: String) {
+  if CommandLine.arguments.last == "--watch" {
+    let line = "PID \(ProcessInfo.processInfo.processIdentifier) \(text)"
+    try? line.write(to: dir.appendingPathComponent("status.txt"), atomically: true, encoding: .utf8)
+  } else {
+    print(text)
+  }
+}
+func restore(_ saved: [Slot], dry: Bool) throws {
+  let snapshot = try scan()
+  guard saved.allSatisfy({ (1...snapshot.ids.count).contains($0.desktop) }) else {
+    throw Failure("A saved desktop is missing. No windows changed.")
+  }
+  if !dry && !AXIsProcessTrusted() {
+    throw Failure("Accessibility required for Space Restore. No windows changed.")
+  }
+  func outcome(_ slot: Slot) -> String {
+    guard let w = match(slot, saved, snapshot.windows) else { return "missing or ambiguous" }
+    if !dry && !pass.admit(w.key, at: Date()) { return "opened later" }
+    if let state = pass.finished[w.key] { return state }
+    if w.desktop != slot.desktop {
+      if dry { return "would move" }
+      guard pass.requested.insert(w.key).inserted,
+        requestMove(w.id, UInt64(snapshot.ids[slot.desktop - 1])) == 1
+      else { return "move pending or unavailable" }
+      return "move requested"
+    }
+    let target = slot.target(snapshot.screen)
+    if near(w.rect, target) {
+      if !dry { pass.finished[w.key] = "handled" }
+      return "aligned"
+    }
+    if snapshot.active != w.desktop { return "visit desktop to resize" }
+    if dry { return "would resize" }
+    // A rejected size can still have changed the position. Never fight manual edits.
+    let state = resize(w, target, snapshot.screen) ? "resize requested" : "size constrained or unavailable"
+    pass.finished[w.key] = state
+    return state
+  }
+  var summary = [String: Int]()
+  for slot in saved { summary[outcome(slot), default: 0] += 1 }
+  report(
+    "Accessibility: \(AXIsProcessTrusted()). "
+      + summary.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "))
+}
+func watch(_ saved: [Slot]) {
+  let app = NSApplication.shared
+  app.setActivationPolicy(.accessory)
+  var pending: DispatchWorkItem?
+  func apply() {
+    do { try restore(saved, dry: false) } catch { report(String(describing: error)) }
+  }
+  func schedule(_ reset: Bool = false) {
+    if reset {
+      pass = Pass()
+    }
+    pending?.cancel()
+    let work = DispatchWorkItem(block: apply)
+    pending = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + (reset ? 2 : 1), execute: work)
+  }
+  let ws = NSWorkspace.shared.notificationCenter
+  for event in [
+    NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didLaunchApplicationNotification,
+    NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification,
+  ] {
+    ws.addObserver(forName: event, object: nil, queue: .main) { _ in schedule() }
+  }
+  func displayFrames() -> [CGRect] { NSScreen.screens.map { $0.frame } }
+  var lastFrames = displayFrames()
+  NotificationCenter.default.addObserver(
+    forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+  ) { _ in
+    let current = displayFrames()
+    guard current != lastFrames else { return }
+    lastFrames = current
+    schedule(true)
+  }
+  for delay in [1, 4, 15, 45] {
+    DispatchQueue.main.asyncAfter(deadline: .now() + Double(delay)) { apply() }
+  }
+  app.run()
+}
+func selfTest() {
+  let b = CGRect(x: 0, y: 30, width: 2000, height: 1200)
+  let a = Slot(
+    bundle: "example.test", desktop: 1, rect: CGRect(x: 0, y: 30, width: 1400, height: 1200),
+    screen: b)
+  let other = Slot(bundle: a.bundle, desktop: 2, rect: b, screen: b)
+  let small = CGRect(x: 0, y: 40, width: 1000, height: 700)
+  precondition(a.target(small) == CGRect(x: 0, y: 40, width: 700, height: 700))
+  precondition(other.target(small) == small)
+  let minimum = a.target(CGRect(x: 0, y: 0, width: 220, height: 150))
+  precondition(minimum.width == 200 && minimum.height == 150)
+  let w = Window(id: 1, pid: 2, bundle: a.bundle, desktop: 2, rect: b)
+  precondition(match(a, [a], [w])?.id == 1)
+  precondition(match(a, [a, other], [w]) == nil)
+  precondition(match(other, [a, other], [w])?.id == 1)
+  precondition(match(other, [other], [w, w]) == nil)
+  precondition(match(a, [a], []) == nil)
+  let first = Window(id: 2, pid: 2, bundle: a.bundle, desktop: 1, rect: b)
+  let third = Window(id: 3, pid: 2, bundle: a.bundle, desktop: 3, rect: b)
+  precondition(match(a, [a, other], [first, w])?.id == first.id)
+  precondition(match(other, [a, other], [first, w])?.id == w.id)
+  precondition(match(a, [a], [w, third]) == nil)
+  let large = Slot(bundle: a.bundle, desktop: 1, rect: b.insetBy(dx: -100, dy: -100), screen: b)
+  precondition(large.target(small) == small)
+  let tiny = CGRect(x: 0, y: 0, width: 100, height: 80)
+  precondition(a.target(tiny) == tiny)
+  precondition(eligible(minimum, alpha: 1, screen: b))
+  precondition(!eligible(b, alpha: 0, screen: b))
+  precondition(!eligible(b.offsetBy(dx: b.width, dy: 0), alpha: 1, screen: b))
+  precondition(near(b, b.offsetBy(dx: 2, dy: -2)) && !near(b, b.offsetBy(dx: 3, dy: 0)))
+  var testPass = Pass()
+  let later = testPass.deadline.addingTimeInterval(1)
+  precondition(testPass.admit(first.key, at: Date()))
+  precondition(testPass.admit(first.key, at: later))
+  precondition(!testPass.admit(third.key, at: later))
+  print("Scaling, matching and restore tests passed.")
+}
+func run() throws {
+  guard CommandLine.arguments.count == 2 else {
+    throw Failure("Use --preview, --capture, --check, --authorize, --watch or --test.")
+  }
+  let mode = CommandLine.arguments[1]
+  switch mode {
+  case "--test": selfTest()
+  case "--preview", "--capture":
+    let s = try scan()
+    let slots = s.windows.map {
+      Slot(bundle: $0.bundle, desktop: $0.desktop, rect: $0.rect, screen: s.screen)
+    }
+    guard !slots.isEmpty else { throw Failure("No eligible windows.") }
+    print("\(slots.count) candidate windows across \(s.ids.count) desktops.")
+    if mode == "--preview" { return }
+    try FileManager.default.createDirectory(
+      at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    guard !FileManager.default.fileExists(atPath: file.path) else {
+      throw Failure("A layout already exists. Stop the helper and back it up before replacing it.")
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(slots).write(to: file, options: .withoutOverwriting)
+  case "--authorize":
+    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+  case "--watch", "--check":
+    if mode == "--watch" { report("Waiting for first scan.") }
+    let saved = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: file))
+    guard !saved.isEmpty else { throw Failure("Empty layout.") }
+    if mode == "--check" { try restore(saved, dry: true) } else { watch(saved) }
+  default: throw Failure("Unknown option.")
+  }
+}
+do { try run() } catch {
+  if CommandLine.arguments.last == "--watch" { report("Cannot load layout. Check the saved file.") }
+  fputs("\(error)\n", stderr)
+  exit(1)
+}
