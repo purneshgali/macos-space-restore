@@ -4,9 +4,21 @@ Save a layout across macOS desktops, then restore it after login or when you swi
 
 **Experimental · One active display at a time · [MIT](LICENSE)**
 
+## Install with an AI agent
+
+Copy this prompt into Codex, Claude Code or another coding agent running on your Mac.
+
+```text
+Help me install macOS Space Restore from https://github.com/purneshgali/macos-space-restore
+Clone it into a new folder. Review the source and scripts, then follow SETUP-FOR-AGENTS.md.
+Build and preview first. Show me the window and desktop counts before installing.
+Ask before installing, moving windows or enabling login. I'll grant Accessibility myself.
+Keep my layout private. Tell me what you verified and how to uninstall.
+```
+
 ## Try it without moving windows
 
-Review the source first. On a regular desktop, use Xcode Command Line Tools to build from the project folder.
+Review the source and scripts first. Use one screen and a regular desktop. Stop if another layout manager is active. From the project folder, build with Xcode Command Line Tools.
 
 ```sh
 ./scripts/build.sh
@@ -15,7 +27,7 @@ Review the source first. On a regular desktop, use Xcode Command Line Tools to b
 
 Preview counts windows without saving your layout or requesting Accessibility.
 
-[Set up the helper yourself or with an AI agent](SETUP-FOR-AGENTS.md). No paid Apple account is needed.
+If the counts look right, [continue with manual setup](SETUP-FOR-AGENTS.md#2-save-the-layout). No paid Apple account is needed.
 
 ## What to expect
 

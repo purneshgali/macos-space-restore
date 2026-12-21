@@ -127,6 +127,17 @@ func match(_ slot: Slot, _ saved: [Slot], _ current: [Window]) -> Window? {
 let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
   "Library/Application Support/macOS Space Restore")
 let file = dir.appendingPathComponent("layout.json")
+// Repair permissions from older installs without following links or changing shared files.
+func restrictAccess(_ url: URL, directory: Bool = false) throws {
+  let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (directory ? O_DIRECTORY : 0))
+  guard fd >= 0 else { throw Failure("Cannot open private data. Check the file and folder permissions.") }
+  defer { close(fd) }
+  var info = stat()
+  guard fstat(fd, &info) == 0, info.st_uid == getuid(),
+    directory || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1),
+    fchmod(fd, directory ? 0o700 : 0o600) == 0
+  else { throw Failure("Cannot secure private data.") }
+}
 // Admit windows during startup. Pending windows on unvisited Spaces stay eligible.
 struct Pass {
   let deadline = Date().addingTimeInterval(120)
@@ -142,7 +153,12 @@ var pass = Pass()
 func report(_ text: String) {
   if CommandLine.arguments.last == "--watch" {
     let line = "PID \(ProcessInfo.processInfo.processIdentifier) \(text)"
-    try? line.write(to: dir.appendingPathComponent("status.txt"), atomically: true, encoding: .utf8)
+    let status = dir.appendingPathComponent("status.txt")
+    do {
+      try restrictAccess(dir, directory: true)
+      try line.write(to: status, atomically: true, encoding: .utf8)
+      try restrictAccess(status)
+    } catch { fputs("Cannot save private status.\n", stderr) }
   } else {
     print(text)
   }
@@ -260,6 +276,7 @@ func selfTest() {
   print("Scaling, matching and restore tests passed.")
 }
 func run() throws {
+  umask(0o077)
   guard CommandLine.arguments.count == 2 else {
     throw Failure("Use --preview, --capture, --check, --authorize, --watch or --test.")
   }
@@ -276,16 +293,22 @@ func run() throws {
     if mode == "--preview" { return }
     try FileManager.default.createDirectory(
       at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try restrictAccess(dir, directory: true)
     guard !FileManager.default.fileExists(atPath: file.path) else {
       throw Failure("A layout already exists. Stop the helper and back it up before replacing it.")
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(slots).write(to: file, options: .withoutOverwriting)
+    try restrictAccess(file)
   case "--authorize":
     _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
   case "--watch", "--check":
-    if mode == "--watch" { report("Waiting for first scan.") }
+    if mode == "--watch" {
+      try restrictAccess(dir, directory: true)
+      try restrictAccess(file)
+      report("Waiting for first scan.")
+    }
     let saved = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: file))
     guard !saved.isEmpty else { throw Failure("Empty layout.") }
     if mode == "--check" { try restore(saved, dry: true) } else { watch(saved) }

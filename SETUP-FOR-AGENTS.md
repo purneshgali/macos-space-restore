@@ -1,8 +1,6 @@
 # Set up Space Restore
 
-Follow these steps yourself or send this prompt to a local coding agent.
-
-> Review the source in the folder I provided. Follow SETUP-FOR-AGENTS.md. Build and preview first. Ask before installing, moving windows or enabling login. I'll grant Accessibility myself. Keep my layout private and tell me what you verified.
+Follow these steps yourself or [copy the agent prompt](README.md#install-with-an-ai-agent).
 
 ## 1. Preview
 
@@ -51,4 +49,4 @@ Run the following actions with `./scripts/setup.sh ACTION`.
 - **Upgrade** — Uninstall first and keep the layout. Build from a fresh checkout. Repeat setup without `capture` and approve the new build.
 - **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Remove Accessibility access and trash only the installed Space Restore app. Keep the data folder unless the user requests deletion.
 
-The layout, status and session settings live in `~/Library/Application Support/macOS Space Restore/`. Keep this folder until login is disabled.
+The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and a plain-text layout listing app IDs and window positions. Uninstall keeps it by default. Disable login before removing it.
