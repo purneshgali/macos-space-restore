@@ -4,30 +4,37 @@ Save window positions across Mac desktops (Spaces) and restore them when you log
 
 **Experimental · One active display at a time · [MIT](LICENSE)**
 
-## Install with an AI agent
+## Set up with an agent
 
-Send this one line to a coding agent running on your Mac.
+Send this to an agent running on your Mac.
 
 ```text
-Set this up on my Mac: https://github.com/purneshgali/macos-space-restore
+Set up macOS Space Restore using https://github.com/purneshgali/macos-space-restore/blob/main/SETUP-FOR-AGENTS.md
 ```
 
-**For the agent** — Follow [SETUP-FOR-AGENTS.md](SETUP-FOR-AGENTS.md). Run the commands yourself. If the user hasn’t confirmed their layout, ask once before saving it:
-
-> Should I save your windows as they are, or would you like to arrange them first? If you want a different split, resize the windows on each Space and tell me when you’re ready.
-
-Capture all Spaces in one pass. A window using two thirds of the available width will keep roughly that share on another screen. No ratios to enter. Guide the user through Accessibility, verify a restore and ask before enabling login.
+Your agent will ask whether to save your current layout or wait while you arrange your windows. Set the sizes once across your Spaces. The app remembers the proportions automatically. You’ll grant Accessibility and decide whether to start at login.
 
 ## Install with Homebrew
 
-Agents using Homebrew should first run the [setup checks](SETUP-FOR-AGENTS.md#1-preview).
+<details>
+<summary>Commands for manual setup and upgrades</summary>
+
+Use one display and stop any other layout manager first.
 
 ```sh
 brew install purneshgali/tap/macos-space-restore
 macos-space-restore preview
 ```
 
-Preview only counts windows. [Continue with capture and verification](SETUP-FOR-AGENTS.md#2-save-the-layout) or see [upgrades and removal](SETUP-FOR-AGENTS.md#4-keep-or-remove).
+[Finish setup](SETUP-FOR-AGENTS.md#2-save-the-layout) after checking the counts. To update both Homebrew and the installed app, run:
+
+```sh
+brew upgrade macos-space-restore && macos-space-restore upgrade
+```
+
+This keeps your layout and login settings. A running helper restarts and may move windows. Check Accessibility again. See [maintenance](SETUP-FOR-AGENTS.md#4-keep-or-remove) and [release notes](CHANGELOG.md).
+
+</details>
 
 ## What to expect
 

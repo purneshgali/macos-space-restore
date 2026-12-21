@@ -11,6 +11,7 @@ label=local.spacerestore.community
 domain="gui/$(id -u)"
 login="$HOME/Library/LaunchAgents/$label.plist"
 session="$data/$label.plist"
+build=".build/Space Restore.app"
 case "${1:-}" in
   install)
     [[ ! -e "$app" && ! -L "$app" && ! -e "$login" && ! -L "$login" ]] || { echo "Existing installation found. Stopping."; exit 1; }
@@ -18,6 +19,42 @@ case "${1:-}" in
     mkdir -p "$HOME/Applications"
     /usr/bin/ditto ".build/Space Restore.app" "$app"
     /usr/bin/codesign --verify --strict "$app"
+    ;;
+  upgrade)
+    [[ -d "$app" && ! -L "$app" && -O "$app" && -x "$exe" ]] || {
+      echo "Expected an installed Space Restore app owned by this user."; exit 1; }
+    for bundle in "$app" "$build"; do
+      /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$bundle"
+    done
+    if /usr/bin/diff -qr "$build" "$app" >/dev/null; then
+      echo "Already up to date."; exit 0
+    fi
+    tmp=$(mktemp -d "$HOME/Applications/.space-restore.XXXXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    candidate="$tmp/Space Restore.app"
+    /usr/bin/ditto "$build" "$candidate"
+    /usr/bin/codesign --verify --strict "$candidate"
+    "$candidate/Contents/MacOS/SpaceRestore" --test
+    # An atomic exchange leaves the installed app intact if staging or the swap fails.
+    swap_apps() {
+      /usr/bin/xcrun swift -e '
+        import Darwin
+        if renamex_np(CommandLine.arguments[1], CommandLine.arguments[2], UInt32(RENAME_SWAP)) != 0 {
+          perror("Cannot exchange apps"); exit(1)
+        }' "$app" "$candidate"
+    }
+    job=$(launchctl print "$domain/$label" 2>/dev/null || true)
+    swap_apps
+    if [[ "$job" == *"state = running"* ]] && ! launchctl kickstart -k "$domain/$label"; then
+      if ! swap_apps; then
+        trap - EXIT
+        echo "Rollback failed. Previous app retained at $candidate" >&2
+        exit 1
+      fi
+      echo "Restart failed. Restored previous app." >&2
+      exit 1
+    fi
+    echo "Updated Space Restore. Check Accessibility after restarting."
     ;;
   capture|check|preview) "$exe" "--$1" ;;
   authorize) /usr/bin/open -n "$app" --args --authorize ;;
@@ -61,5 +98,5 @@ case "${1:-}" in
     [[ -f "$login" && ! -L "$login" && -f "$session" ]] && cmp -s "$session" "$login" || { echo "No matching login item. Inspect manually."; exit 1; }
     rm "$login"
     ;;
-  *) echo "Choose install, preview, capture, check, authorize, start, status, restore, stop, enable-login or disable-login."; exit 2 ;;
+  *) echo "Choose install, upgrade, preview, capture, check, authorize, start, status, restore, stop, enable-login or disable-login."; exit 2 ;;
 esac

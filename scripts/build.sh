@@ -18,7 +18,10 @@ add() { /usr/bin/plutil -insert "$1" -string "$2" "$info"; }
 add CFBundleIdentifier local.spacerestore.community
 add CFBundleName "Space Restore"
 add CFBundleExecutable SpaceRestore
-add CFBundleVersion 1
+version=$(awk '/^## [0-9]+[.][0-9]+[.][0-9]+$/ {print $2; exit}' CHANGELOG.md)
+[[ -n "$version" ]] || { echo "Missing release version."; exit 1; }
+add CFBundleShortVersionString "$version"
+add CFBundleVersion "$version"
 add CFBundlePackageType APPL
 add NSAccessibilityUsageDescription "Move and resize open windows to your saved layout."
 /usr/bin/plutil -insert LSUIElement -bool YES "$info"
