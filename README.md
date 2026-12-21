@@ -1,53 +1,40 @@
 # macOS Space Restore
 
-Save a layout across macOS desktops, then restore it after login or when you switch screens. Window sizes scale to the available space.
+Save window positions across Mac desktops (Spaces) and restore them when you log in or switch screens. Window sizes scale to the available space.
 
 **Experimental · One active display at a time · [MIT](LICENSE)**
 
 ## Install with an AI agent
 
-Copy this prompt into Codex, Claude Code or another coding agent running on your Mac.
+Send this one line to a coding agent running on your Mac.
 
 ```text
-Help me install macOS Space Restore from https://github.com/purneshgali/macos-space-restore
-Clone it into a new folder. Review the source and scripts, then follow SETUP-FOR-AGENTS.md.
-Build and preview first. Show me the window and desktop counts before installing.
-Ask before installing, moving windows or enabling login. I'll grant Accessibility myself.
-Keep my layout private. Tell me what you verified and how to uninstall.
+Set this up on my Mac: https://github.com/purneshgali/macos-space-restore
 ```
+
+**For the agent** — Follow [SETUP-FOR-AGENTS.md](SETUP-FOR-AGENTS.md). Run the commands yourself. If the user hasn’t confirmed their layout, ask once before saving it:
+
+> Should I save your windows as they are, or would you like to arrange them first? If you want a different split, resize the windows on each Space and tell me when you’re ready.
+
+Capture all Spaces in one pass. A window using two thirds of the available width will keep roughly that share on another screen. No ratios to enter. Guide the user through Accessibility, verify a restore and ask before enabling login.
 
 ## Install with Homebrew
 
-Use one active screen and a regular desktop. Stop if another layout manager is running.
+Agents using Homebrew should first run the [setup checks](SETUP-FOR-AGENTS.md#1-preview).
 
 ```sh
 brew install purneshgali/tap/macos-space-restore
 macos-space-restore preview
 ```
 
-Homebrew builds from source with Xcode Command Line Tools. Preview counts windows without moving them. If the counts look right, [finish setup](SETUP-FOR-AGENTS.md#2-save-the-layout). Use `macos-space-restore` in place of `./scripts/setup.sh` for every step.
-
-The app in `~/Applications` is a separate copy. [Remove the helper](SETUP-FOR-AGENTS.md#4-keep-or-remove) before running `brew uninstall macos-space-restore`. For updates, see the same guide.
-
-## Try it without moving windows
-
-Review the source and scripts first. Use one screen and a regular desktop. Stop if another layout manager is active. From the project folder, build with Xcode Command Line Tools.
-
-```sh
-./scripts/build.sh
-".build/Space Restore.app/Contents/MacOS/SpaceRestore" --preview
-```
-
-Preview counts windows without saving your layout or requesting Accessibility.
-
-If the counts look right, [continue with manual setup](SETUP-FOR-AGENTS.md#2-save-the-layout). No paid Apple account is needed.
+Preview only counts windows. [Continue with capture and verification](SETUP-FOR-AGENTS.md#2-save-the-layout) or see [upgrades and removal](SETUP-FOR-AGENTS.md#4-keep-or-remove).
 
 ## What to expect
 
 - Arrange your windows before capture. Keep desktop order stable in Mission Control. A missing desktop pauses restoration.
 - The helper works with open windows. Let macOS reopen your apps at login. Visit each desktop to finish resizing.
 - One saved window and one open window for an app? The helper can move it between desktops. With multiple windows, it only resizes unique matches on their current desktops. It cannot tell documents apart.
-- The helper looks for new windows for two minutes after startup, a display change or a manual restore. Run `./scripts/setup.sh restore` to retry.
+- The helper looks for new windows for two minutes after startup, a display change or a manual restore.
 - Full-screen windows and windows on all desktops are excluded. Minimum sizes can limit resizing.
 
 ## Privacy and compatibility

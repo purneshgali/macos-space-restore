@@ -1,52 +1,54 @@
-# Set up Space Restore
+# Space Restore setup for local agents
 
-Follow these steps yourself or [copy the agent prompt](README.md#install-with-an-ai-agent).
+Run setup on the user’s Mac as the logged-in user. Handle the commands yourself. Never use sudo, bypass macOS security or share the layout. Respect approvals already given.
 
 ## 1. Preview
 
-Use the trusted checkout as the logged-in user. Review both source files and both scripts. Stop if another layout manager is active. Use one screen and a regular desktop. Never use sudo or bypass macOS security.
+Check for one active display, a regular desktop and Xcode Command Line Tools. Stop if another layout manager is running. If tools are missing, offer `xcode-select --install` and let the user finish the system prompt. Review the source and scripts before running them.
 
-Run the [README preview](README.md#try-it-without-moving-windows) once. If tools are missing, offer `xcode-select --install` and let the user finish. The build refuses to overwrite `.build/Space Restore.app`.
+Choose one path. Get permission before installing software. Stop on errors.
 
-Report the counts and explain [how matching works](README.md#what-to-expect). Stop on errors or zero windows. Get approval before continuing.
+- **Homebrew** — Run `brew install purneshgali/tap/macos-space-restore` if needed, then `macos-space-restore preview`.
+- **Source** — From a fresh checkout, run `./scripts/build.sh`, then `".build/Space Restore.app/Contents/MacOS/SpaceRestore" --preview`. For the remaining steps replace `macos-space-restore` with `./scripts/setup.sh`.
+
+Report the window and desktop counts. Stop on zero windows. Explain any relevant [matching limits](README.md#what-to-expect). If Space Restore or a saved layout already exists, preserve it and use the [maintenance steps](#4-keep-or-remove).
 
 ## 2. Save the layout
 
-Arrange the windows to keep. Run each command separately from the project folder. **Homebrew users** can run these commands anywhere by replacing `./scripts/setup.sh` with `macos-space-restore`, starting with `macos-space-restore install`.
+Run `macos-space-restore install` to copy the app to `~/Applications`. Ask the [layout question](README.md#install-with-an-ai-agent) unless the user already confirmed their arrangement. If they want changes, wait until they’re ready. Never guess a split or ask for percentages. One capture saves relative positions and sizes across all eligible Spaces.
+
+Run each command separately and review the result before continuing.
 
 ```sh
-./scripts/setup.sh install
-./scripts/setup.sh capture
-./scripts/setup.sh check
-./scripts/setup.sh authorize
+macos-space-restore capture
+macos-space-restore check
+macos-space-restore authorize
 ```
 
-Installation and capture refuse to overwrite existing work. Keep `layout.json` out of chat and Git.
-
-**The user enables Space Restore** in System Settings → Privacy & Security → Accessibility. Add `~/Applications/Space Restore.app` if needed. The helper needs broad control over other apps. Leave terminal and agent permissions alone.
+The user must enable **Space Restore** in System Settings → Privacy & Security → Accessibility. Explain that this gives the app broad control over windows. Have them add `~/Applications/Space Restore.app` if missing. Leave terminal and agent permissions alone.
 
 ## 3. Test this session
 
-Ask before moving windows. This starts a background helper with no settings window.
+Confirm permission to move windows before starting the helper. It runs in the background.
 
 ```sh
-./scripts/setup.sh start
+macos-space-restore start
 sleep 5
-./scripts/setup.sh status
+macos-space-restore status
 ```
 
-Check for a running job and Accessibility true. The terminal's `check` can have different permissions. If the helper lacks access, run `./scripts/setup.sh restore` after approval and check status again.
+Verify a running job and Accessibility true. The terminal’s `check` can have different permissions. If the helper lacks access, confirm the user enabled it, then run `macos-space-restore restore` and recheck status.
 
-Shift one single-window app slightly. Run `./scripts/setup.sh restore`, wait five seconds and confirm it returned. Visit the other desktops and run `./scripts/setup.sh check`. Report skipped windows and any tests still outstanding.
+Shift one approved single-window app slightly, or ask the user to do so if needed. Run `macos-space-restore restore`, wait five seconds and verify it returned with `macos-space-restore check`. Visit other desktops if resizing is pending. Report skipped windows and any unverified steps.
 
 ## 4. Keep or remove
 
-Run the following actions with `./scripts/setup.sh ACTION`.
+Run each action as `macos-space-restore ACTION`.
 
-- **Login** — Only after a successful test and explicit approval, run `enable-login`. Let macOS reopen apps.
+- **Login** — After a successful test and explicit approval, run `enable-login`. Remind the user to let macOS reopen apps.
 - **Daily use** — Use `restore` while loaded. Use `stop` to pause and `start` to resume.
-- **Recapture** — Stop first. With permission, move `layout.json` to a private backup. Arrange windows, then run `capture` and `start`.
+- **Recapture** — Stop first. With permission, move `layout.json` to a private backup. Confirm the new arrangement, then run `capture`, `check` and `start`.
 - **Upgrade** — Remove the helper as described below and keep the layout. Run `brew upgrade macos-space-restore` or build from a fresh checkout. Repeat setup without `capture` and approve the new build.
-- **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Remove Accessibility access and trash only the installed Space Restore app. Keep the data folder unless the user requests deletion.
+- **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Have the user remove Accessibility access. Trash only the installed Space Restore app. For Homebrew, finish with `brew uninstall macos-space-restore`.
 
-The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and a plain-text layout listing app IDs and window positions. Uninstall keeps it by default. Disable login before removing it.
+The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and a plain-text layout listing app IDs and window positions. Keep it unless the user requests deletion. Disable login before removing it.
