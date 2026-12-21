@@ -13,28 +13,34 @@ login="$HOME/Library/LaunchAgents/$label.plist"
 session="$data/$label.plist"
 build=".build/Space Restore.app"
 case "${1:-}" in
-  install)
-    [[ ! -e "$app" && ! -L "$app" && ! -e "$login" && ! -L "$login" ]] || { echo "Existing installation found. Stopping."; exit 1; }
-    /usr/bin/codesign --verify --strict ".build/Space Restore.app"
-    mkdir -p "$HOME/Applications"
-    /usr/bin/ditto ".build/Space Restore.app" "$app"
-    /usr/bin/codesign --verify --strict "$app"
-    ;;
-  upgrade)
-    [[ -d "$app" && ! -L "$app" && -O "$app" && -x "$exe" ]] || {
-      echo "Expected an installed Space Restore app owned by this user."; exit 1; }
-    for bundle in "$app" "$build"; do
-      /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$bundle"
-    done
-    if /usr/bin/diff -qr "$build" "$app" >/dev/null; then
-      echo "Already up to date."; exit 0
+  install|upgrade)
+    if [[ "$1" == install ]]; then
+      [[ ! -e "$app" && ! -L "$app" && ! -e "$login" && ! -L "$login" ]] || {
+        echo "Existing installation found. Stopping."; exit 1; }
+      mkdir -p "$HOME/Applications"
+    else
+      [[ -d "$app" && ! -L "$app" && -O "$app" && -x "$exe" ]] || {
+        echo "Expected an installed Space Restore app owned by this user."; exit 1; }
+      /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$app"
     fi
+    /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$build"
     tmp=$(mktemp -d "$HOME/Applications/.space-restore.XXXXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     candidate="$tmp/Space Restore.app"
     /usr/bin/ditto "$build" "$candidate"
-    /usr/bin/codesign --verify --strict "$candidate"
+    /usr/bin/python3 -I scripts/sign.py "$candidate" "$app"
     "$candidate/Contents/MacOS/SpaceRestore" --test
+    if [[ "$1" == install ]]; then
+      mv -n "$candidate" "$app"
+      [[ ! -e "$candidate" ]] || exit 1
+      exit 0
+    fi
+    # The CMS signature can change on every signing even for the same build.
+    code_hash() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1 | awk -F= '/^CDHash=/ {print $2}'; }
+    installed_hash=$(code_hash "$app")
+    if [[ -n "$installed_hash" && "$installed_hash" == "$(code_hash "$candidate")" ]]; then
+      echo "Already up to date."; exit 0
+    fi
     # An atomic exchange leaves the installed app intact if staging or the swap fails.
     swap_apps() {
       /usr/bin/xcrun swift -e '

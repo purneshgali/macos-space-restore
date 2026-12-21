@@ -32,7 +32,7 @@ macos-space-restore preview
 brew upgrade macos-space-restore && macos-space-restore upgrade
 ```
 
-This keeps your layout and login settings. A running helper restarts and may move windows. Check Accessibility again. See [maintenance](SETUP-FOR-AGENTS.md#4-keep-or-remove) and [release notes](CHANGELOG.md).
+Your layout and login settings stay in place. A running helper restarts and may move windows. Upgrading from before 0.3.0 may require one more Accessibility approval. See [maintenance](SETUP-FOR-AGENTS.md#4-keep-or-remove) and [release notes](CHANGELOG.md).
 
 </details>
 
@@ -52,4 +52,6 @@ On Apple silicon running macOS 27.0.1, the installed helper moved a window back 
 
 Restoration after login or restart, sleep and wake, and physical display switches remains unverified.
 
-This source build is signed locally and has no Apple notarization. It uses undocumented [macOS interfaces](NOTICE.md) that can change after an update.
+Install and upgrade reuse a non-exportable signing key in your login Keychain so macOS can recognize updates. Approve only signing requests you initiated. Preview never creates a key. No paid Apple account is needed.
+
+The app is locally signed and has no Apple notarization. It uses undocumented [macOS interfaces](NOTICE.md) that can change after an update.

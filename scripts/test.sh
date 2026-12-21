@@ -1,13 +1,26 @@
 #!/bin/zsh -f
 set -eu
+setopt pipefail
+umask 077
 cd "${0:A:h:h}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -R Sources scripts LICENSE NOTICE.md CHANGELOG.md "$tmp"
 cd "$tmp"
 ./scripts/build.sh
-export HOME="$tmp/home" PATH="$tmp:$PATH"
-mkdir "$HOME"
+kc="$tmp/trial.keychain-db"
+security create-keychain -p trial "$kc"
+trap 'security delete-keychain "$kc" || true; rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/home/Library/Keychains"
+ln -s "$kc" "$tmp/home/Library/Keychains/login.keychain-db"
+# Only the disposable fixture allows unattended signing. Install the unmodified app.
+sed 's|-T ""|-T /usr/bin/codesign|' scripts/sign.py > provision.py
+provision() {
+  HOME="$tmp/home" /usr/bin/python3 -I -c 'import runpy; runpy.run_path("provision.py")["generate"]()'
+  security set-key-partition-list -S apple-tool:,apple: -s -k trial "$kc" >/dev/null
+}
+provision
+export PATH="$tmp:$PATH"
 cat > launchctl <<'MOCK'
 #!/bin/sh
 case "$1" in
@@ -18,32 +31,46 @@ esac
 MOCK
 chmod +x launchctl
 setup=./scripts/setup.sh
+export HOME="$tmp/home"
 app="$HOME/Applications/Space Restore.app"
 data="$HOME/Library/Application Support/macOS Space Restore"
 login="$HOME/Library/LaunchAgents/local.spacerestore.community.plist"
+requirement() { codesign -d -r- "$app" 2>&1 | grep '^designated => .*certificate leaf'; }
 "$setup" install
+first=$(requirement)
 if "$setup" install; then exit 1; fi
 mkdir -p "$data" "${login:h}"
 echo layout > "$data/layout.json"
 echo login > "$login"
-# Simulate an earlier signed build.
+echo session > "$data/${login:t}"
+# An existing ad hoc installation must migrate without touching user state.
 plutil -replace CFBundleVersion -string 1 "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 cp -R "$app" old.app
-FAIL=1 "$setup" upgrade && exit 1
+if FAIL=1 "$setup" upgrade; then exit 1; fi
 diff -qr old.app "$app"
 [[ $(cat "$HOME/events") == restart ]]
 STATE=stopped "$setup" upgrade
-diff -qr ".build/Space Restore.app" "$app"
-[[ $(cat "$HOME/events") == restart ]]
+[[ $(requirement) == "$first" && $(cat "$HOME/events") == restart ]]
 "$setup" upgrade | grep 'Already up to date'
-mv "$app" new.app
-mv old.app "$app"
+# A changed signed build must retain the exact requirement across processes.
+build=".build/Space Restore.app"
+plutil -replace CFBundleVersion -string 999 "$build/Contents/Info.plist"
+codesign --force --options runtime --sign - "$build"
 "$setup" upgrade
-[[ $(wc -l < "$HOME/events") -eq 2 ]]
-diff -qr new.app "$app"
-[[ $(cat "$data/layout.json") == layout && $(cat "$login") == login ]]
-echo invalid >> ".build/Space Restore.app/Contents/Info.plist"
+[[ $(requirement) == "$first" && $(wc -l < "$HOME/events") -eq 2 ]]
+[[ $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") == 999 ]]
+cp -R "$app" new.app
+security delete-keychain "$kc"
+security create-keychain -p trial "$kc"
+if "$setup" upgrade; then exit 1; fi
+[[ -z $(security find-certificate -a -c 'Space Restore Local Signing' "$kc") ]]
+provision
 if "$setup" upgrade; then exit 1; fi
 diff -qr new.app "$app"
-echo "Upgrade, rollback and persistence tests passed."
+echo invalid >> "$build/Contents/Info.plist"
+if "$setup" upgrade; then exit 1; fi
+diff -qr new.app "$app"
+[[ $(cat "$data/layout.json") == layout && $(cat "$login") == login ]]
+[[ $(cat "$data/${login:t}") == session ]]
+echo "Signing, migration, rollback and persistence tests passed."

@@ -15,7 +15,9 @@ Report the window and desktop counts. Stop on zero windows. Explain any relevant
 
 ## 2. Save the layout
 
-Run `macos-space-restore install` to copy the app to `~/Applications`. Unless already confirmed, ask “Should I save your windows as they are, or wait while you arrange them across your Spaces?” If they want changes, wait until they’re ready. Never guess a split or ask for percentages. One capture saves relative positions and sizes across all eligible Spaces.
+Explain the [Keychain prompt](#signing-and-upgrades), then run `macos-space-restore install` to sign the app locally and copy it to `~/Applications`.
+
+Unless already confirmed, ask “Should I save your windows as they are, or wait while you arrange them across your Spaces?” If they want changes, wait until they’re ready. Never guess a split or ask for percentages. One capture saves relative positions and sizes across all eligible Spaces.
 
 Run each command separately and review the result before continuing.
 
@@ -48,7 +50,14 @@ Run each action as `macos-space-restore ACTION`.
 - **Login** — After a successful test and explicit approval, run `enable-login`. Remind the user to let macOS reopen apps.
 - **Daily use** — Use `restore` while loaded. Use `stop` to pause and `start` to resume.
 - **Recapture** — Stop first. With permission, move `layout.json` to a private backup. Confirm the new arrangement, then run `capture`, `check` and `start`.
-- **Upgrade** — Confirm permission to restart a running helper and move windows. Run `brew upgrade macos-space-restore && macos-space-restore upgrade`. For source installs, build a fresh checkout and run `./scripts/setup.sh upgrade`. The app is replaced in place. Keep the saved layout and login settings. If previously running, verify status and Accessibility again. If needed, repeat authorization and restore. Leave stopped helpers stopped.
+- **Upgrade** — Record helper status and login state. Confirm permission to restart a running helper and move windows. Run `brew upgrade macos-space-restore && macos-space-restore upgrade`. For source installs, build a fresh checkout and run `./scripts/setup.sh upgrade`. Follow [signing and upgrades](#signing-and-upgrades) below.
 - **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Have the user remove Accessibility access. Trash only the installed Space Restore app. For Homebrew, finish with `brew uninstall macos-space-restore`.
 
 The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and a plain-text layout listing app IDs and window positions. Keep it unless the user requests deletion. Disable login before removing it.
+
+## Signing and upgrades
+
+- Install and upgrade create or reuse **Space Restore Local Signing** in the user’s login Keychain. If macOS prompts, the user can choose **Allow** for the expected `codesign` request for `SpaceRestoreSigning`. Never ask for a password in chat, choose Always Allow or change certificate trust. If the user cancels, stop and leave the current installation in place.
+- Keep the key for future updates. If signing fails, stop. Check that the login Keychain is unlocked and the original identity is available. Never delete or regenerate an existing identity to force an upgrade.
+- Preserve the layout and login files. Do not recapture or re-enable login. Leave stopped helpers stopped. For a running helper, wait five seconds, run `status` and `check`, and compare against the pre-upgrade state.
+- The first upgrade from an older ad hoc build may need renewed Accessibility approval. If access is missing, run `authorize` and have the user approve the installed app. If the old entry persists, ask before resetting **only** Space Restore with `tccutil reset Accessibility local.spacerestore.community`. Repeat authorization, then run `restore` with permission and verify helper status.

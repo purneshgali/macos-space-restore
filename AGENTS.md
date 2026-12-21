@@ -6,7 +6,7 @@ For code or documentation work, skip installation and leave the user’s windows
 
 ## Maintaining the project
 
-- Work on `main`. Run `./scripts/test.sh` before pushing. It builds in a temporary folder and tests upgrades with a mock login service. GitHub Actions repeats this on every push to main.
+- Work on `main`. Run `./scripts/test.sh` before pushing. It builds in a temporary folder and tests upgrades with a mock login service and a disposable signing keychain. Keep real keys and layouts out of tests. GitHub Actions repeats this on every push to main.
 - Add user-facing changes under Unreleased in [CHANGELOG.md](CHANGELOG.md). Documentation alone needs no new tag. Group fixes into patch releases and features into minor releases.
 - For a release, move pending notes into a new `## X.Y.Z` section below the empty Unreleased heading. The build reads the version from there. Push the tested commit and wait for CI.
 - Keep a clean sibling checkout of [homebrew-tap](https://github.com/purneshgali/homebrew-tap). Run `./scripts/release.py` to preview. Only with publication approval, add `--publish` to tag the tested commit, create the GitHub release and push the formula checksum and URL. Never move a published tag.

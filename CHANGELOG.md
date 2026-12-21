@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.0
+
+- Sign installs and upgrades with a reusable local Keychain identity. Users upgrading from older builds may need to approve Accessibility once more.
+- Preserve layouts and login settings. Stop before replacement if the original signing key is unavailable.
+- Only approve Keychain requests for upgrades you initiated. No paid Apple account or system trust changes are required.
+
 ## 0.2.0
 
 - Upgrade an installed app without replacing it by hand. Keep the saved layout and login preference.
