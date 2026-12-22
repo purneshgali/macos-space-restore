@@ -41,6 +41,8 @@ first=$(requirement)
 if "$setup" install; then exit 1; fi
 mkdir -p "$data" "${login:h}"
 echo layout > "$data/layout.json"
+echo laptop > "$data/layout-builtin.json"
+echo monitor > "$data/layout-external.json"
 echo login > "$login"
 echo session > "$data/${login:t}"
 # An existing ad hoc installation must migrate without touching user state.
@@ -72,5 +74,6 @@ echo invalid >> "$build/Contents/Info.plist"
 if "$setup" upgrade; then exit 1; fi
 diff -qr new.app "$app"
 [[ $(cat "$data/layout.json") == layout && $(cat "$login") == login ]]
+[[ $(cat "$data/layout-builtin.json") == laptop && $(cat "$data/layout-external.json") == monitor ]]
 [[ $(cat "$data/${login:t}") == session ]]
 echo "Signing, migration, rollback and persistence tests passed."

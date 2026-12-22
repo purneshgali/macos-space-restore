@@ -12,7 +12,7 @@ Send this to an agent running on your Mac.
 Set up macOS Space Restore using https://github.com/purneshgali/macos-space-restore/blob/main/SETUP-FOR-AGENTS.md
 ```
 
-Your agent will ask whether to save your current layout or wait while you arrange your windows. Set the sizes once across your Spaces. The app remembers the proportions automatically. You’ll grant Accessibility and decide whether to start at login.
+Choose one layout or [separate laptop and external layouts](SETUP-FOR-AGENTS.md#separate-layouts). Your agent can save your current arrangement or wait while you resize windows once per screen. No ratios to enter. You’ll grant Accessibility and decide whether to start at login.
 
 ## Install with Homebrew
 
@@ -38,6 +38,7 @@ Your layout and login settings stay in place. A running helper restarts and may 
 
 ## What to expect
 
+- The helper switches layouts automatically with one active screen. All external monitors share one layout. With no matching layout, it uses your original one.
 - Arrange your windows before capture. Keep desktop order stable in Mission Control. A missing desktop pauses restoration.
 - The helper works with open windows. Let macOS reopen your apps at login. Visit each desktop to finish resizing.
 - One saved window and one open window for an app? The helper can move it between desktops. With multiple windows, it only resizes unique matches on their current desktops. It cannot tell documents apart.

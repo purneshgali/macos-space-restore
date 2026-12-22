@@ -35,7 +35,26 @@ struct Window {
   let id: UInt32, pid: Int32, bundle: String, desktop: Int, rect: CGRect
   var key: String { "\(pid)-\(id)" }
 }
+struct Display: Equatable {
+  let id: CGDirectDisplayID
+  let builtIn: Bool
+  let frame: CGRect
+
+  init(id: CGDirectDisplayID, builtIn: Bool, frame: CGRect) {
+    self.id = id
+    self.builtIn = builtIn
+    self.frame = frame
+  }
+  init?(_ screen: NSScreen) {
+    guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+      as? CGDirectDisplayID else { return nil }
+    self.init(id: id, builtIn: CGDisplayIsBuiltin(id) != 0, frame: screen.frame)
+  }
+  var name: String { builtIn ? "builtin" : "external" }
+  var layoutName: String { "layout-\(name).json" }
+}
 struct Snapshot {
+  let display: Display
   let screen: CGRect, ids: [Int], active: Int, windows: [Window]
 }
 struct Failure: Error, CustomStringConvertible {
@@ -45,6 +64,7 @@ struct Failure: Error, CustomStringConvertible {
 func scan() throws -> Snapshot {
   let c = connection()
   guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
+    let display = Display(screen),
     let groups = displays(c) as? [[String: Any]], groups.count == 1, let g = groups.first
   else { throw Failure("Use a single active display. No changes made.") }
   let ids = (g["Spaces"] as? [[String: Any]] ?? []).filter { ($0["type"] as? Int) == 0 }.compactMap
@@ -72,7 +92,7 @@ func scan() throws -> Snapshot {
     else { continue }
     windows.append(Window(id: id, pid: pid, bundle: app, desktop: pos + 1, rect: rect))
   }
-  return Snapshot(screen: bounds, ids: ids, active: index + 1, windows: windows)
+  return Snapshot(display: display, screen: bounds, ids: ids, active: index + 1, windows: windows)
 }
 func eligible(_ rect: CGRect, alpha: Double, screen: CGRect) -> Bool {
   alpha > 0 && rect.height >= 150 && rect.width >= 200 && rect.intersects(screen)
@@ -127,15 +147,29 @@ func match(_ slot: Slot, _ saved: [Slot], _ current: [Window]) -> Window? {
 let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
   "Library/Application Support/macOS Space Restore")
 let file = dir.appendingPathComponent("layout.json")
+// The original layout remains the fallback for either display type.
+func loadLayout(_ url: URL, secure: Bool) throws -> [Slot] {
+  if secure { try restrictAccess(url) }
+  let slots = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))
+  guard !slots.isEmpty else { throw Failure("Empty layout.") }
+  return slots
+}
+func selectLayout(_ display: Display, fallback: [Slot], secure: Bool, folder: URL = dir) throws -> [Slot] {
+  let url = folder.appendingPathComponent(display.layoutName)
+  guard FileManager.default.fileExists(atPath: url.path) else { return fallback }
+  do { return try loadLayout(url, secure: secure) }
+  catch { throw Failure("Cannot load \(url.lastPathComponent). No windows changed.") }
+}
 // Repair permissions from older installs without following links or changing shared files.
 func restrictAccess(_ url: URL, directory: Bool = false) throws {
   let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (directory ? O_DIRECTORY : 0))
   guard fd >= 0 else { throw Failure("Cannot open private data. Check the file and folder permissions.") }
   defer { close(fd) }
   var info = stat()
+  let mode: mode_t = directory ? 0o700 : 0o600
   guard fstat(fd, &info) == 0, info.st_uid == getuid(),
     directory || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1),
-    fchmod(fd, directory ? 0o700 : 0o600) == 0
+    info.st_mode & 0o7777 == mode || fchmod(fd, mode) == 0
   else { throw Failure("Cannot secure private data.") }
 }
 // Admit windows during startup. Pending windows on unvisited Spaces stay eligible.
@@ -163,8 +197,9 @@ func report(_ text: String) {
     print(text)
   }
 }
-func restore(_ saved: [Slot], dry: Bool) throws {
+func restore(_ fallback: [Slot], dry: Bool) throws {
   let snapshot = try scan()
+  let saved = try selectLayout(snapshot.display, fallback: fallback, secure: !dry)
   guard saved.allSatisfy({ (1...snapshot.ids.count).contains($0.desktop) }) else {
     throw Failure("A saved desktop is missing. No windows changed.")
   }
@@ -197,7 +232,7 @@ func restore(_ saved: [Slot], dry: Bool) throws {
   var summary = [String: Int]()
   for slot in saved { summary[outcome(slot), default: 0] += 1 }
   report(
-    "Accessibility: \(AXIsProcessTrusted()). "
+    "Display: \(snapshot.display.name). Accessibility: \(AXIsProcessTrusted()). "
       + summary.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "))
 }
 func watch(_ saved: [Slot]) {
@@ -223,14 +258,14 @@ func watch(_ saved: [Slot]) {
   ] {
     ws.addObserver(forName: event, object: nil, queue: .main) { _ in schedule() }
   }
-  func displayFrames() -> [CGRect] { NSScreen.screens.map { $0.frame } }
-  var lastFrames = displayFrames()
+  func configuration() -> [Display?] { NSScreen.screens.map(Display.init) }
+  var lastDisplays = configuration()
   NotificationCenter.default.addObserver(
     forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
   ) { _ in
-    let current = displayFrames()
-    guard current != lastFrames else { return }
-    lastFrames = current
+    let current = configuration()
+    guard current != lastDisplays else { return }
+    lastDisplays = current
     schedule(true)
   }
   for delay in [1, 4, 15, 45] {
@@ -238,7 +273,7 @@ func watch(_ saved: [Slot]) {
   }
   app.run()
 }
-func selfTest() {
+func selfTest() throws {
   let b = CGRect(x: 0, y: 30, width: 2000, height: 1200)
   let a = Slot(
     bundle: "example.test", desktop: 1, rect: CGRect(x: 0, y: 30, width: 1400, height: 1200),
@@ -247,6 +282,27 @@ func selfTest() {
   let small = CGRect(x: 0, y: 40, width: 1000, height: 700)
   precondition(a.target(small) == CGRect(x: 0, y: 40, width: 700, height: 700))
   precondition(other.target(small) == small)
+  let laptop = Display(id: 1, builtIn: true, frame: b)
+  let monitor = Display(id: 2, builtIn: false, frame: b)
+  precondition(laptop != monitor) // Same resolution, different screens.
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  func width(_ display: Display) throws -> CGFloat {
+    try selectLayout(display, fallback: [a], secure: true, folder: folder)[0].target(small).width
+  }
+  let builtinFile = folder.appendingPathComponent("layout-builtin.json")
+  try JSONEncoder().encode([other]).write(to: builtinFile)
+  let widths = try [width(laptop), width(monitor), width(laptop)]
+  precondition(widths == [1000, 700, 1000])
+  try JSONEncoder().encode([other]).write(to: folder.appendingPathComponent("layout-external.json"))
+  let externalWidth = try width(monitor)
+  precondition(externalWidth == 1000)
+  try Data("[]".utf8).write(to: builtinFile)
+  do {
+    _ = try width(laptop)
+    preconditionFailure("Invalid profile must not restore a different layout")
+  } catch is Failure {}
   let minimum = a.target(CGRect(x: 0, y: 0, width: 220, height: 150))
   precondition(minimum.width == 200 && minimum.height == 150)
   let w = Window(id: 1, pid: 2, bundle: a.bundle, desktop: 2, rect: b)
@@ -273,17 +329,17 @@ func selfTest() {
   precondition(testPass.admit(first.key, at: Date()))
   precondition(testPass.admit(first.key, at: later))
   precondition(!testPass.admit(third.key, at: later))
-  print("Scaling, matching and restore tests passed.")
+  print("Display selection, scaling, matching and restore tests passed.")
 }
 func run() throws {
   umask(0o077)
   guard CommandLine.arguments.count == 2 else {
-    throw Failure("Use --preview, --capture, --check, --authorize, --watch or --test.")
+    throw Failure("Use --preview, --capture, --capture-display, --check, --authorize, --watch or --test.")
   }
   let mode = CommandLine.arguments[1]
   switch mode {
-  case "--test": selfTest()
-  case "--preview", "--capture":
+  case "--test": try selfTest()
+  case "--preview", "--capture", "--capture-display":
     let s = try scan()
     let slots = s.windows.map {
       Slot(bundle: $0.bundle, desktop: $0.desktop, rect: $0.rect, screen: s.screen)
@@ -294,23 +350,24 @@ func run() throws {
     try FileManager.default.createDirectory(
       at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try restrictAccess(dir, directory: true)
-    guard !FileManager.default.fileExists(atPath: file.path) else {
+    let destination = mode == "--capture-display" ? dir.appendingPathComponent(s.display.layoutName) : file
+    if mode == "--capture-display" { _ = try loadLayout(file, secure: false) }
+    guard !FileManager.default.fileExists(atPath: destination.path) else {
       throw Failure("A layout already exists. Stop the helper and back it up before replacing it.")
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(slots).write(to: file, options: .withoutOverwriting)
-    try restrictAccess(file)
+    try encoder.encode(slots).write(to: destination, options: .withoutOverwriting)
+    try restrictAccess(destination)
+    print("Saved \(destination.lastPathComponent).")
   case "--authorize":
     _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
   case "--watch", "--check":
     if mode == "--watch" {
       try restrictAccess(dir, directory: true)
-      try restrictAccess(file)
       report("Waiting for first scan.")
     }
-    let saved = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: file))
-    guard !saved.isEmpty else { throw Failure("Empty layout.") }
+    let saved = try loadLayout(file, secure: mode == "--watch")
     if mode == "--check" { try restore(saved, dry: true) } else { watch(saved) }
   default: throw Failure("Unknown option.")
   }

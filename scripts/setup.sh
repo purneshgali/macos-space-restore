@@ -62,7 +62,7 @@ case "${1:-}" in
     fi
     echo "Updated Space Restore. Check Accessibility after restarting."
     ;;
-  capture|check|preview) "$exe" "--$1" ;;
+  capture|capture-display|check|preview) "$exe" "--$1" ;;
   authorize) /usr/bin/open -n "$app" --args --authorize ;;
   start)
     [[ -x "$exe" && -s "$data/layout.json" ]] || { echo "Install and capture first."; exit 1; }
@@ -104,5 +104,5 @@ case "${1:-}" in
     [[ -f "$login" && ! -L "$login" && -f "$session" ]] && cmp -s "$session" "$login" || { echo "No matching login item. Inspect manually."; exit 1; }
     rm "$login"
     ;;
-  *) echo "Choose install, upgrade, preview, capture, check, authorize, start, status, restore, stop, enable-login or disable-login."; exit 2 ;;
+  *) echo "Choose install, upgrade, preview, capture, capture-display, check, authorize, start, status, restore, stop, enable-login or disable-login."; exit 2 ;;
 esac

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- Switch automatically between built-in and external display layouts. Keep the original layout as the fallback.
+- Use `macos-space-restore capture-display` to save a layout for the active screen type. Use one display at a time. Existing layouts and login settings stay in place.
+
 ## 0.3.0
 
 - Sign installs and upgrades with a reusable local Keychain identity. Users upgrading from older builds may need to approve Accessibility once more.

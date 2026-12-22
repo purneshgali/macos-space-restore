@@ -11,13 +11,13 @@ Choose one path. Get permission before installing software. Stop on errors.
 - **Homebrew** — Run `brew install purneshgali/tap/macos-space-restore` if needed, then `macos-space-restore preview`.
 - **Source** — Clone https://github.com/purneshgali/macos-space-restore into a fresh folder. From there, run `./scripts/build.sh`, then `".build/Space Restore.app/Contents/MacOS/SpaceRestore" --preview`. For the remaining steps replace `macos-space-restore` with `./scripts/setup.sh`.
 
-Report the window and desktop counts. Stop on zero windows. Explain any relevant [matching limits](README.md#what-to-expect). If Space Restore or a saved layout already exists, preserve it and use the [maintenance steps](#4-keep-or-remove).
+Report the window and desktop counts. Stop on zero windows. Explain any relevant [matching limits](README.md#what-to-expect). If Space Restore or a saved layout already exists, preserve it. For [separate layouts](#separate-layouts), skip fresh setup. Otherwise use the [maintenance steps](#4-keep-or-remove).
 
 ## 2. Save the layout
 
 Explain the [Keychain prompt](#signing-and-upgrades), then run `macos-space-restore install` to sign the app locally and copy it to `~/Applications`.
 
-Unless already confirmed, ask “Should I save your windows as they are, or wait while you arrange them across your Spaces?” If they want changes, wait until they’re ready. Never guess a split or ask for percentages. One capture saves relative positions and sizes across all eligible Spaces.
+Unless already confirmed, ask “Would you like one layout or separate laptop and external layouts? Is this screen ready to save?” If they want changes, wait until they’re ready. Never guess a split or ask for percentages. One capture saves relative positions and sizes across all eligible Spaces.
 
 Run each command separately and review the result before continuing.
 
@@ -43,6 +43,18 @@ Verify a running job and Accessibility true. The terminal’s `check` can have d
 
 Shift one approved single-window app slightly, or ask the user to do so if needed. Run `macos-space-restore restore`, wait five seconds and verify it returned with `macos-space-restore check`. Visit other desktops if resizing is pending. Report skipped windows and any unverified steps.
 
+If the user chose separate layouts, continue below. Otherwise skip to [maintenance](#4-keep-or-remove).
+
+## Separate layouts
+
+Use v0.4.0 or later for both the command and installed app. [Upgrade](#4-keep-or-remove) older installs first. Keep `layout.json` as the required default. If it already suits one screen, save only the other screen. All external monitors share one layout.
+
+1. Record `macos-space-restore status` and login state. If running, run `macos-space-restore stop` before switching or arranging windows. Leave login unchanged.
+2. Ask the user to activate only the target screen. Run `macos-space-restore check` and confirm `builtin` or `external`. If the screen is unavailable, defer its capture.
+3. Wait for the user to confirm the arrangement across Spaces. Run `macos-space-restore capture-display`, then `macos-space-restore check`. This saves all eligible windows to `layout-builtin.json` or `layout-external.json`. To replace an existing layout, get permission and move only that file to a private backup first. Restore it if capture fails.
+4. Repeat for the other screen only if needed. If previously running, resume with `macos-space-restore start` even if capture was deferred. Leave stopped helpers stopped.
+5. With the helper running, have the user switch back when ready. Wait five seconds, verify the display in `macos-space-restore status` and check window positions across Spaces. Report any untested switch.
+
 ## 4. Keep or remove
 
 Run each action as `macos-space-restore ACTION`.
@@ -53,7 +65,7 @@ Run each action as `macos-space-restore ACTION`.
 - **Upgrade** — Record helper status and login state. Confirm permission to restart a running helper and move windows. Run `brew upgrade macos-space-restore && macos-space-restore upgrade`. For source installs, build a fresh checkout and run `./scripts/setup.sh upgrade`. Follow [signing and upgrades](#signing-and-upgrades) below.
 - **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Have the user remove Accessibility access. Trash only the installed Space Restore app. For Homebrew, finish with `brew uninstall macos-space-restore`.
 
-The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and a plain-text layout listing app IDs and window positions. Keep it unless the user requests deletion. Disable login before removing it.
+The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and plain-text layouts listing app IDs and window positions. Keep it unless the user requests deletion. Disable login before removing it.
 
 ## Signing and upgrades
 
