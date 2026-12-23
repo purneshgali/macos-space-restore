@@ -36,6 +36,10 @@ Your layout and login settings stay in place. A running helper restarts and may 
 
 </details>
 
+## Optional Raycast shortcuts
+
+If Raycast is installed, your agent will offer to [set up shortcuts](SETUP-FOR-AGENTS.md#optional-raycast-shortcuts). Suggested hotkeys use Control + Option + Command with **R** to restore, **S** to check windows and **P** to pause or resume.
+
 ## What to expect
 
 - The helper switches layouts automatically with one active screen. All external monitors share one layout. With no matching layout, it uses your original one.

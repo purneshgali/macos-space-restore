@@ -261,7 +261,16 @@ func restore(_ fallback: [Slot], dry: Bool) throws -> Bool {
     }
   }
   var summary = [String: Int]()
-  for slot in saved { summary[outcome(slot), default: 0] += 1 }
+  let details = dry && ProcessInfo.processInfo.environment["SPACE_RESTORE_DETAILS"] == "1"
+  for slot in saved {
+    let result = outcome(slot)
+    summary[result, default: 0] += 1
+    if details && result != "aligned" {
+      let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: slot.bundle)?
+        .deletingPathExtension().lastPathComponent ?? slot.bundle
+      print("Desktop \(slot.desktop) · \(name) · \(result)")
+    }
+  }
   report(
     "Display: \(snapshot.display.name). Accessibility: \(AXIsProcessTrusted()). "
       + summary.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "))

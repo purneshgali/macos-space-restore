@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Add optional Raycast commands to restore, check and pause or resume layouts. Check lists mismatches by app and saved desktop.
+- Bundle all three scripts with Homebrew. Agents offer to set up shortcuts when Raycast is installed.
+
 ## 0.4.1
 
 - Check window positions and sizes after each resize. Retry missed or partial requests up to twice within five seconds, leaving new manual adjustments alone.

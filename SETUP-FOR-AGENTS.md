@@ -2,6 +2,8 @@
 
 Run setup on the user’s Mac as the logged-in user. Handle the commands yourself. Never use sudo, bypass macOS security or share the layout. Respect approvals already given.
 
+After verifying setup or an upgrade, check for Raycast with `open -Rb com.raycast.macos`. If installed and the shortcuts are missing, offer once, “Would you like me to set up Raycast shortcuts to restore, check and pause or resume your layout?” Follow [optional Raycast shortcuts](#optional-raycast-shortcuts) only with approval. Skip this if Raycast is absent or the user already declined.
+
 ## 1. Preview
 
 Check for one active display, a regular desktop and Xcode Command Line Tools. Stop if another layout manager is running. If tools are missing, offer `xcode-select --install` and let the user finish the system prompt. Review the [source](https://github.com/purneshgali/macos-space-restore/tree/main/Sources) and [scripts](https://github.com/purneshgali/macos-space-restore/tree/main/scripts) before running them.
@@ -67,6 +69,22 @@ Run each action as `macos-space-restore ACTION`.
 - **Uninstall** — Run `disable-login` if enabled, then `stop` if loaded. Have the user remove Accessibility access. Trash only the installed Space Restore app. For Homebrew, finish with `brew uninstall macos-space-restore`.
 
 The folder `~/Library/Application Support/macOS Space Restore/` contains status, session settings and plain-text layouts listing app IDs and window positions. Keep it unless the user requests deletion. Disable login before removing it.
+
+## Optional Raycast shortcuts
+
+Use v0.5.0 or later. Review the scripts in `$(brew --prefix macos-space-restore)/libexec/scripts/raycast` for Homebrew or [scripts/raycast](scripts/raycast) for source installs. They call the installed app and its session job directly.
+
+1. Copy the three executable `.sh` files into a dedicated local folder. Add that folder in Raycast Settings → Script Commands, or use an existing script directory. Avoid duplicates and preserve existing commands.
+2. In Raycast Settings → Shortcuts, search for Space Restore. Check for conflicts before recording these suggested hotkeys. Keep existing bindings unless the user approves a change.
+
+| Hotkey | Command | Effect |
+| --- | --- | --- |
+| ⌃⌥⌘R | Space Restore — Restore Windows | Reapply the active layout while running. Visit pending desktops. |
+| ⌃⌥⌘S | Space Restore — Check Windows | Read-only report by saved desktop and app. Older helpers show counts only. |
+| ⌃⌥⌘P | Pause or Resume Space Restore | Pause for this session. Resuming reapplies the layout. |
+
+3. With permission to move windows, test the actual hotkeys. Check that S leaves the helper running, P pauses it, a second P resumes it and R starts a fresh restore. Verify with `status` and `check`. Preserve login settings and saved layouts.
+4. To remove the integration, clear its three hotkeys and remove only the three copied scripts. Resume first if the user wants restoration active.
 
 ## Signing and upgrades
 

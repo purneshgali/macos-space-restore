@@ -24,7 +24,12 @@ export PATH="$tmp:$PATH"
 cat > launchctl <<'MOCK'
 #!/bin/sh
 case "$1" in
-  print) echo "state = ${STATE:-running}" ;;
+  print) [ ! -f "$HOME/paused" ] && echo "state = ${STATE:-running}" ;;
+  bootout) [ "$2" = "gui/$(id -u)/local.spacerestore.community" ] && touch "$HOME/paused" ;;
+  bootstrap)
+    [ "$2" = "gui/$(id -u)" ] &&
+    [ "$3" = "$HOME/Library/Application Support/macOS Space Restore/local.spacerestore.community.plist" ] &&
+    rm "$HOME/paused" ;;
   kickstart) echo restart >> "$HOME/events"; exit "${FAIL:-0}" ;;
   *) exit 2 ;;
 esac
@@ -73,6 +78,24 @@ diff -qr new.app "$app"
 echo invalid >> "$build/Contents/Info.plist"
 if "$setup" upgrade; then exit 1; fi
 diff -qr new.app "$app"
+# Exercise the Raycast entry points with a fake app and the mock launch service.
+exe="$app/Contents/MacOS/SpaceRestore"
+rm "$exe"
+cat > "$exe" <<'CHECK'
+#!/bin/sh
+[ "$1" = --check ] && [ "$SPACE_RESTORE_DETAILS" = 1 ]
+CHECK
+chmod +x "$exe"
+./scripts/raycast/space-check.sh
+./scripts/raycast/space-toggle.sh
+[[ -e "$HOME/paused" ]]
+if ./scripts/raycast/space-restore.sh; then exit 1; fi
+[[ $(wc -l < "$HOME/events") -eq 2 ]]
+./scripts/raycast/space-toggle.sh
+[[ ! -e "$HOME/paused" ]]
+./scripts/raycast/space-restore.sh
+[[ $(wc -l < "$HOME/events") -eq 3 ]]
+echo "Raycast command tests passed."
 [[ $(cat "$data/layout.json") == layout && $(cat "$login") == login ]]
 [[ $(cat "$data/layout-builtin.json") == laptop && $(cat "$data/layout-external.json") == monitor ]]
 [[ $(cat "$data/${login:t}") == session ]]
