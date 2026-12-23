@@ -47,13 +47,14 @@ If the user chose separate layouts, continue below. Otherwise skip to [maintenan
 
 ## Separate layouts
 
-Use v0.4.0 or later for both the command and installed app. [Upgrade](#4-keep-or-remove) older installs first. Keep `layout.json` as the required default. If it already suits one screen, save only the other screen. All external monitors share one layout.
+Use v0.4.1 or later for resize verification and retries. [Upgrade](#4-keep-or-remove) older installs first. Keep `layout.json` as the required default. If it already suits one screen, save only the other screen. All external monitors share one layout.
 
 1. Record `macos-space-restore status` and login state. If running, run `macos-space-restore stop` before switching or arranging windows. Leave login unchanged.
 2. Ask the user to activate only the target screen. Run `macos-space-restore check` and confirm `builtin` or `external`. If the screen is unavailable, defer its capture.
 3. Wait for the user to confirm the arrangement across Spaces. Run `macos-space-restore capture-display`, then `macos-space-restore check`. This saves all eligible windows to `layout-builtin.json` or `layout-external.json`. To replace an existing layout, get permission and move only that file to a private backup first. Restore it if capture fails.
 4. Repeat for the other screen only if needed. If previously running, resume with `macos-space-restore start` even if capture was deferred. Leave stopped helpers stopped.
-5. With the helper running, have the user switch back when ready. Wait five seconds, verify the display in `macos-space-restore status` and check window positions across Spaces. Report any untested switch.
+5. With the helper running, test both directions when the user can switch screens. Leave one display active and visit the relevant Spaces. Do not run `restore` during this test.
+6. After each switch, wait five seconds, confirm the display in `macos-space-restore status` and run `macos-space-restore check`. A resize request is pending until verified. The helper can retry twice within five seconds of the first attempt. Recheck after retries and report any remaining mismatches or untested switches. Leave saved layouts intact.
 
 ## 4. Keep or remove
 

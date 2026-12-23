@@ -51,7 +51,7 @@ The helper needs Accessibility to control windows. It saves app IDs, desktop num
 
 On Apple silicon running macOS 27.0.1, the installed helper moved a window back to its saved desktop and restored another window’s size and position. All 21 saved windows matched their layouts across six desktops.
 
-Restoration after login or restart, sleep and wake, and physical display switches remains unverified.
+In a physical disconnect and reconnect test, Brave and Teams automatically returned to their saved sizes on both screens. Restoration after login, restart and wake remains unverified.
 
 Install and upgrade reuse a non-exportable signing key in your login Keychain so macOS can recognize updates. Approve only signing requests you initiated. Preview never creates a key. No paid Apple account is needed.
 

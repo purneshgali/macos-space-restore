@@ -178,6 +178,29 @@ struct Pass {
   var admitted = Set<String>()
   var finished = [String: String]()
   var requested = Set<String>()
+  private var attempts = [String: (original: CGRect, until: Date, count: Int)]()
+
+  // AX success only acknowledges a request. Verify on a fresh screen scan.
+  mutating func adjust(_ w: Window, target: CGRect, at now: Date, send: () -> Bool) -> String {
+    let key = w.key
+    if near(w.rect, target) {
+      finished[key] = "aligned"
+      return "aligned"
+    }
+    var attempt = attempts[key] ?? (original: w.rect, until: now.addingTimeInterval(5), count: 0)
+    // Accept a partial move or resize, but leave a new user-selected frame alone.
+    let moved = CGRect(origin: target.origin, size: attempt.original.size)
+    let sized = CGRect(origin: attempt.original.origin, size: target.size)
+    if ![attempt.original, moved, sized].contains(where: { near(w.rect, $0) }) {
+      finished[key] = "changed after request"
+    } else if attempt.count >= 3 || now > attempt.until {
+      finished[key] = "size constrained or unavailable"
+    }
+    if let state = finished[key] { return state }
+    attempt.count += 1
+    attempts[key] = attempt
+    return send() ? "resize requested" : "resize unavailable"
+  }
   mutating func admit(_ key: String, at time: Date) -> Bool {
     if time <= deadline { admitted.insert(key) }
     return admitted.contains(key)
@@ -197,7 +220,8 @@ func report(_ text: String) {
     print(text)
   }
 }
-func restore(_ fallback: [Slot], dry: Bool) throws {
+@discardableResult
+func restore(_ fallback: [Slot], dry: Bool) throws -> Bool {
   let snapshot = try scan()
   let saved = try selectLayout(snapshot.display, fallback: fallback, secure: !dry)
   guard saved.allSatisfy({ (1...snapshot.ids.count).contains($0.desktop) }) else {
@@ -206,10 +230,16 @@ func restore(_ fallback: [Slot], dry: Bool) throws {
   if !dry && !AXIsProcessTrusted() {
     throw Failure("Accessibility required for Space Restore. No windows changed.")
   }
+  var verify = false
   func outcome(_ slot: Slot) -> String {
     guard let w = match(slot, saved, snapshot.windows) else { return "missing or ambiguous" }
     if !dry && !pass.admit(w.key, at: Date()) { return "opened later" }
-    if let state = pass.finished[w.key] { return state }
+    if !dry, let state = pass.finished[w.key] {
+      if state == "aligned" && (w.desktop != slot.desktop || !near(w.rect, slot.target(snapshot.screen))) {
+        return "changed after restore"
+      }
+      return state
+    }
     if w.desktop != slot.desktop {
       if dry { return "would move" }
       guard pass.requested.insert(w.key).inserted,
@@ -218,33 +248,43 @@ func restore(_ fallback: [Slot], dry: Bool) throws {
       return "move requested"
     }
     let target = slot.target(snapshot.screen)
-    if near(w.rect, target) {
-      if !dry { pass.finished[w.key] = "handled" }
-      return "aligned"
+    if dry || snapshot.active != w.desktop {
+      if near(w.rect, target) {
+        if !dry { pass.finished[w.key] = "aligned" }
+        return "aligned"
+      }
+      return dry && snapshot.active == w.desktop ? "would resize" : "visit desktop to resize"
     }
-    if snapshot.active != w.desktop { return "visit desktop to resize" }
-    if dry { return "would resize" }
-    // A rejected size can still have changed the position. Never fight manual edits.
-    let state = resize(w, target, snapshot.screen) ? "resize requested" : "size constrained or unavailable"
-    pass.finished[w.key] = state
-    return state
+    return pass.adjust(w, target: target, at: Date()) {
+      verify = true
+      return resize(w, target, snapshot.screen)
+    }
   }
   var summary = [String: Int]()
   for slot in saved { summary[outcome(slot), default: 0] += 1 }
   report(
     "Display: \(snapshot.display.name). Accessibility: \(AXIsProcessTrusted()). "
       + summary.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "))
+  return verify
 }
 func watch(_ saved: [Slot]) {
   let app = NSApplication.shared
   app.setActivationPolicy(.accessory)
   var pending: DispatchWorkItem?
+  var followUp: DispatchWorkItem?
   func apply() {
-    do { try restore(saved, dry: false) } catch { report(String(describing: error)) }
+    do {
+      if try restore(saved, dry: false) { schedule() }
+    } catch { report(String(describing: error)) }
   }
   func schedule(_ reset: Bool = false) {
     if reset {
       pass = Pass()
+      // The first scan may still see a transitional display or Space.
+      followUp?.cancel()
+      let check = DispatchWorkItem(block: apply)
+      followUp = check
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: check)
     }
     pending?.cancel()
     let work = DispatchWorkItem(block: apply)
@@ -329,6 +369,29 @@ func selfTest() throws {
   precondition(testPass.admit(first.key, at: Date()))
   precondition(testPass.admit(first.key, at: later))
   precondition(!testPass.admit(third.key, at: later))
+  let now = Date()
+  let goal = b.insetBy(dx: 200, dy: 100)
+  var requests = 0
+  func adjust(_ rect: CGRect, _ seconds: Double, accepted: Bool = true) -> String {
+    let window = Window(id: first.id, pid: first.pid, bundle: a.bundle, desktop: 1, rect: rect)
+    return testPass.adjust(window, target: goal, at: now.addingTimeInterval(seconds)) {
+      requests += 1
+      return accepted
+    }
+  }
+  precondition(adjust(b, 0) == "resize requested")
+  precondition(adjust(b, 1) == "resize requested")
+  precondition(adjust(goal, 2) == "aligned" && requests == 2)
+  testPass = Pass()
+  precondition(adjust(b, 0, accepted: false) == "resize unavailable")
+  precondition(adjust(CGRect(origin: goal.origin, size: b.size), 1) == "resize requested")
+  precondition(adjust(b.insetBy(dx: 10, dy: 10), 2) == "changed after request" && requests == 4)
+  testPass = Pass()
+  for i in 0..<3 { precondition(adjust(b, Double(i)) == "resize requested") }
+  precondition(adjust(b, 3) == "size constrained or unavailable" && requests == 7)
+  testPass = Pass()
+  precondition(adjust(b, 0) == "resize requested")
+  precondition(adjust(b, 6) == "size constrained or unavailable" && requests == 8)
   print("Display selection, scaling, matching and restore tests passed.")
 }
 func run() throws {

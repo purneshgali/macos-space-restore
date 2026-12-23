@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.1
+
+- Check window positions and sizes after each resize. Retry missed or partial requests up to twice within five seconds, leaving new manual adjustments alone.
+- Scan again five seconds after a display change to catch windows missed while macOS was switching screens.
+
 ## 0.4.0
 
 - Switch automatically between built-in and external display layouts. Keep the original layout as the fallback.
