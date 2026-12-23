@@ -23,23 +23,25 @@ case "${1:-}" in
         echo "Expected an installed Space Restore app owned by this user."; exit 1; }
       /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$app"
     fi
-    /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$build"
     tmp=$(mktemp -d "$HOME/Applications/.space-restore.XXXXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     candidate="$tmp/Space Restore.app"
     /usr/bin/ditto "$build" "$candidate"
-    /usr/bin/python3 -I scripts/sign.py "$candidate" "$app"
+    /usr/bin/codesign --verify --strict -R "=identifier \"$label\"" "$candidate"
+    /usr/bin/python3 -I scripts/sign.py "$candidate" "$app" || {
+      result=$?
+      # sign.py returns 10 only for an unchanged, verified installation.
+      if [[ "$result" == 10 && "$1" == upgrade ]]; then
+        echo "Already up to date."
+        exit 0
+      fi
+      exit "$result"
+    }
     "$candidate/Contents/MacOS/SpaceRestore" --test
     if [[ "$1" == install ]]; then
       mv -n "$candidate" "$app"
       [[ ! -e "$candidate" ]] || exit 1
       exit 0
-    fi
-    # The CMS signature can change on every signing even for the same build.
-    code_hash() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1 | awk -F= '/^CDHash=/ {print $2}'; }
-    installed_hash=$(code_hash "$app")
-    if [[ -n "$installed_hash" && "$installed_hash" == "$(code_hash "$candidate")" ]]; then
-      echo "Already up to date."; exit 0
     fi
     # An atomic exchange leaves the installed app intact if staging or the swap fails.
     swap_apps() {
@@ -62,7 +64,8 @@ case "${1:-}" in
     fi
     echo "Updated Space Restore. Check Accessibility after restarting."
     ;;
-  capture|capture-display|check|preview) "$exe" "--$1" ;;
+  capture|capture-display|check|preview|pin|unpin|pins) "$exe" "--$1" ;;
+  forget-pin) "$exe" --forget-pin "${2:?Specify a pin ID}" ;;
   authorize) /usr/bin/open -n "$app" --args --authorize ;;
   start)
     [[ -x "$exe" && -s "$data/layout.json" ]] || { echo "Install and capture first."; exit 1; }
@@ -104,5 +107,5 @@ case "${1:-}" in
     [[ -f "$login" && ! -L "$login" && -f "$session" ]] && cmp -s "$session" "$login" || { echo "No matching login item. Inspect manually."; exit 1; }
     rm "$login"
     ;;
-  *) echo "Choose install, upgrade, preview, capture, capture-display, check, authorize, start, status, restore, stop, enable-login or disable-login."; exit 2 ;;
+  *) echo "Choose install, upgrade, preview, capture, capture-display, check, pin, unpin, pins, forget-pin, authorize, start, status, restore, stop, enable-login or disable-login."; exit 2 ;;
 esac

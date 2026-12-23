@@ -48,6 +48,7 @@ mkdir -p "$data" "${login:h}"
 echo layout > "$data/layout.json"
 echo laptop > "$data/layout-builtin.json"
 echo monitor > "$data/layout-external.json"
+echo pins > "$data/pins.json"
 echo login > "$login"
 echo session > "$data/${login:t}"
 # An existing ad hoc installation must migrate without touching user state.
@@ -59,15 +60,43 @@ diff -qr old.app "$app"
 [[ $(cat "$HOME/events") == restart ]]
 STATE=stopped "$setup" upgrade
 [[ $(requirement) == "$first" && $(cat "$HOME/events") == restart ]]
-"$setup" upgrade | grep 'Already up to date'
+# A no-op must not get as far as asking codesign to use the private key.
+cp -R "$app" unchanged.app
+# Block any private-key signing in this disposable copy, even if it would be silent.
+cp scripts/sign.py original.py
+sed '/^    subprocess.run(.*CODESIGN.*"--keychain"/i\
+    raise AssertionError("Unexpected use of signing key")
+' original.py > scripts/sign.py
+grep -q 'Unexpected use' scripts/sign.py
+for attempt in 1 2; do
+  output=$("$setup" upgrade)
+  [[ "$output" == "Already up to date." && $(cat "$HOME/events") == restart ]]
+  diff -qr unchanged.app "$app"
+done
+mv original.py scripts/sign.py
+echo "Unchanged upgrade skipped private signing and restart."
 # A changed signed build must retain the exact requirement across processes.
 build=".build/Space Restore.app"
+# A resource change is a real upgrade even when the version stays the same.
+echo changed >> "$build/Contents/Resources/NOTICE.md"
+codesign --force --options runtime --sign - "$build"
+STATE=stopped "$setup" upgrade
+cmp "$build/Contents/Resources/NOTICE.md" "$app/Contents/Resources/NOTICE.md"
+[[ $(requirement) == "$first" && $(cat "$HOME/events") == restart ]]
+[[ $("$setup" upgrade) == "Already up to date." ]]
 plutil -replace CFBundleVersion -string 999 "$build/Contents/Info.plist"
 codesign --force --options runtime --sign - "$build"
 "$setup" upgrade
 [[ $(requirement) == "$first" && $(wc -l < "$HOME/events") -eq 2 ]]
 [[ $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") == 999 ]]
 cp -R "$app" new.app
+# Test tampering while the original key is still valid.
+cp "$build/Contents/Info.plist" valid.plist
+echo invalid >> "$build/Contents/Info.plist"
+if "$setup" upgrade; then exit 1; fi
+diff -qr new.app "$app"
+cp valid.plist "$build/Contents/Info.plist"
+codesign --verify --strict "$build"
 security delete-keychain "$kc"
 security create-keychain -p trial "$kc"
 if "$setup" upgrade; then exit 1; fi
@@ -75,18 +104,22 @@ if "$setup" upgrade; then exit 1; fi
 provision
 if "$setup" upgrade; then exit 1; fi
 diff -qr new.app "$app"
-echo invalid >> "$build/Contents/Info.plist"
-if "$setup" upgrade; then exit 1; fi
-diff -qr new.app "$app"
 # Exercise the Raycast entry points with a fake app and the mock launch service.
 exe="$app/Contents/MacOS/SpaceRestore"
 rm "$exe"
 cat > "$exe" <<'CHECK'
 #!/bin/sh
-[ "$1" = --check ] && [ "$SPACE_RESTORE_DETAILS" = 1 ]
+if [ "$1" = --check ]; then
+  [ "$SPACE_RESTORE_DETAILS" = 1 ]
+else
+  [ "$1" = "$EXPECTED" ]
+fi
 CHECK
 chmod +x "$exe"
 ./scripts/raycast/space-check.sh
+for op in pin unpin pins; do
+  EXPECTED="--$op" "./scripts/raycast/space-$op.sh"
+done
 ./scripts/raycast/space-toggle.sh
 [[ -e "$HOME/paused" ]]
 if ./scripts/raycast/space-restore.sh; then exit 1; fi
@@ -98,5 +131,5 @@ if ./scripts/raycast/space-restore.sh; then exit 1; fi
 echo "Raycast command tests passed."
 [[ $(cat "$data/layout.json") == layout && $(cat "$login") == login ]]
 [[ $(cat "$data/layout-builtin.json") == laptop && $(cat "$data/layout-external.json") == monitor ]]
-[[ $(cat "$data/${login:t}") == session ]]
+[[ $(cat "$data/${login:t}") == session && $(cat "$data/pins.json") == pins ]]
 echo "Signing, migration, rollback and persistence tests passed."

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.0
+
+- Skip the signing key prompt and helper restart when the verified installed app matches the incoming build.
+- Pin individual Chrome and Brave windows to desktops without recapturing layouts. The running helper returns each window to its desktop on either screen, with one display active at a time.
+- Add optional Raycast shortcuts to pin the focused window (⌃⌥⌘W), unpin it (⌃⌥⌘U) and list pins (⌃⌥⌘L).
+
 ## 0.5.0
 
 - Add optional Raycast commands to restore, check and pause or resume layouts. Check lists mismatches by app and saved desktop.

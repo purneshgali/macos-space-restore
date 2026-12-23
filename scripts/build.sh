@@ -26,7 +26,7 @@ add CFBundlePackageType APPL
 add NSAccessibilityUsageDescription "Move and resize open windows to your saved layout."
 /usr/bin/plutil -insert LSUIElement -bool YES "$info"
 /usr/bin/xcrun clang -fobjc-arc -c Sources/Bridge.m -o "$out/Bridge.o"
-/usr/bin/xcrun swiftc Sources/main.swift "$out/Bridge.o" -o "$app/Contents/MacOS/SpaceRestore"
+/usr/bin/xcrun swiftc Sources/main.swift Sources/Pins.swift "$out/Bridge.o" -o "$app/Contents/MacOS/SpaceRestore"
 /usr/bin/codesign --force --options runtime --sign - "$app"
 /usr/bin/codesign --verify --strict "$app"
 "$app/Contents/MacOS/SpaceRestore" --test

@@ -48,6 +48,31 @@ extendedKeyUsage=critical,codeSigning
                        capture_output=True)
 
 
+def build_hash(app):
+    info = subprocess.check_output([CODESIGN, "-dv", "--verbose=4", app],
+                                   stderr=subprocess.STDOUT)
+    # This project builds one native slice. Never compare just one slice of a universal app.
+    if b"Mach-O thin (" not in info or b"Signature=adhoc" not in info:
+        return None
+    match = re.search(rb"^CandidateCDHashFull sha256=([0-9a-f]{64})$", info, re.M)
+    return match.group(1) if match else None
+
+
+def unchanged(candidate, installed):
+    # Compare like signatures without touching the original app or using a private key.
+    expected = build_hash(candidate)
+    if not expected:
+        return False
+    with tempfile.TemporaryDirectory(dir=candidate.parent) as folder:
+        copy = Path(folder) / installed.name
+        subprocess.run(["/usr/bin/ditto", "--norsrc", installed, copy], check=True)
+        result = subprocess.run([CODESIGN, "--force", "--sign", "-", "--preserve-metadata=flags,entitlements",
+                                 copy], stderr=subprocess.PIPE)
+        if result.returncode:
+            sys.exit("Cannot compare builds. Existing app unchanged. Check app permissions.")
+        return build_hash(copy) == expected
+
+
 def sign(candidate, installed):
     if not KEYCHAIN.is_file() or any(c in str(KEYCHAIN) for c in '"\\\r\n'):
         sys.exit("Cannot access the login keychain. Leave the existing app in place.")
@@ -58,6 +83,8 @@ def sign(candidate, installed):
             if len(certs) != 1:
                 sys.exit("Missing or ambiguous signing certificate. Restore the original keychain.")
             verify(installed, certs[0])
+            if unchanged(candidate, installed):
+                sys.exit(10)  # Tell setup.sh to discard the staged copy.
     if not certs:
         print("Creating Space Restore Local Signing in your login Keychain.", flush=True)
         generate()

@@ -61,7 +61,7 @@ struct Failure: Error, CustomStringConvertible {
   let description: String
   init(_ message: String) { description = message }
 }
-func scan() throws -> Snapshot {
+func scan(only bundles: Set<String>? = nil) throws -> Snapshot {
   let c = connection()
   guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
     let display = Display(screen),
@@ -74,15 +74,18 @@ func scan() throws -> Snapshot {
   else { throw Failure("Switch to a regular desktop first.") }
   let f = screen.visibleFrame
   let bounds = CGRect(x: f.minX, y: screen.frame.maxY - f.maxY, width: f.width, height: f.height)
-  let running = NSWorkspace.shared.runningApplications
+  var running = [Int32: String]()
+  for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+    if let bundle = app.bundleIdentifier, bundles?.contains(bundle) != false {
+      running[app.processIdentifier] = bundle
+    }
+  }
   var windows = [Window]()
   for row in CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], 0)
     as? [[String: Any]] ?? []
   {
     guard row["kCGWindowLayer"] as? Int == 0, let pid = row["kCGWindowOwnerPID"] as? Int32,
-      let app = running.first(where: {
-        $0.processIdentifier == pid && $0.activationPolicy == .regular
-      })?.bundleIdentifier,
+      let app = running[pid],
       let id = row["kCGWindowNumber"] as? UInt32,
       let data = row["kCGWindowBounds"] as? NSDictionary,
       let rect = CGRect(dictionaryRepresentation: data),
@@ -134,10 +137,10 @@ func resize(_ window: Window, _ target: CGRect, _ screen: CGRect) -> Bool {
 
 // For multiple windows, only match a unique pair on the same Space.
 // Never guess which of several browser windows should move to another desktop.
-func match(_ slot: Slot, _ saved: [Slot], _ current: [Window]) -> Window? {
+func match(_ slot: Slot, _ saved: [Slot], _ current: [Window], allowMove: Bool = true) -> Window? {
   let candidates = current.filter { $0.bundle == slot.bundle }
   let same = saved.filter { $0.bundle == slot.bundle }
-  if same.count == 1 && candidates.count == 1 { return candidates.first }
+  if allowMove && same.count == 1 && candidates.count == 1 { return candidates.first }
   let here = candidates.filter { $0.desktop == slot.desktop }
   guard here.count == 1 && same.filter({ $0.desktop == slot.desktop }).count == 1 else {
     return nil
@@ -149,28 +152,39 @@ let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent
 let file = dir.appendingPathComponent("layout.json")
 // The original layout remains the fallback for either display type.
 func loadLayout(_ url: URL, secure: Bool) throws -> [Slot] {
-  if secure { try restrictAccess(url) }
-  let slots = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))
+  let slots = try JSONDecoder().decode([Slot].self, from: privateData(url, repair: secure))
   guard !slots.isEmpty else { throw Failure("Empty layout.") }
   return slots
 }
 func selectLayout(_ display: Display, fallback: [Slot], secure: Bool, folder: URL = dir) throws -> [Slot] {
   let url = folder.appendingPathComponent(display.layoutName)
-  guard FileManager.default.fileExists(atPath: url.path) else { return fallback }
   do { return try loadLayout(url, secure: secure) }
+  catch POSIXError.ENOENT { return fallback }
   catch { throw Failure("Cannot load \(url.lastPathComponent). No windows changed.") }
 }
-// Repair permissions from older installs without following links or changing shared files.
-func restrictAccess(_ url: URL, directory: Bool = false) throws {
-  let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (directory ? O_DIRECTORY : 0))
+// Validate and read the same descriptor. Reject links and special files without blocking.
+func privateHandle(_ url: URL, directory: Bool = false, repair: Bool = true) throws -> FileHandle {
+  let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (directory ? O_DIRECTORY : 0))
+  if fd < 0 && errno == ENOENT { throw POSIXError(.ENOENT) }
   guard fd >= 0 else { throw Failure("Cannot open private data. Check the file and folder permissions.") }
-  defer { close(fd) }
+  let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
   var info = stat()
   let mode: mode_t = directory ? 0o700 : 0o600
   guard fstat(fd, &info) == 0, info.st_uid == getuid(),
     directory || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1),
-    info.st_mode & 0o7777 == mode || fchmod(fd, mode) == 0
+    info.st_mode & 0o7777 == mode || (repair && fchmod(fd, mode) == 0)
   else { throw Failure("Cannot secure private data.") }
+  return handle
+}
+
+func restrictAccess(_ url: URL, directory: Bool = false) throws {
+  try privateHandle(url, directory: directory).close()
+}
+
+func privateData(_ url: URL, repair: Bool) throws -> Data {
+  let handle = try privateHandle(url, repair: repair)
+  defer { try? handle.close() }
+  return try handle.readToEnd() ?? Data()
 }
 // Admit windows during startup. Pending windows on unvisited Spaces stay eligible.
 struct Pass {
@@ -230,9 +244,10 @@ func restore(_ fallback: [Slot], dry: Bool) throws -> Bool {
   if !dry && !AXIsProcessTrusted() {
     throw Failure("Accessibility required for Space Restore. No windows changed.")
   }
-  var verify = false
+  let pinMap = resolvePins(try loadPins(), snapshot)
+  var verify = !dry && enforcePins(pinMap, snapshot)
   func outcome(_ slot: Slot) -> String {
-    guard let w = match(slot, saved, snapshot.windows) else { return "missing or ambiguous" }
+    guard let w = pinMap.window(slot, saved: saved, current: snapshot.windows) else { return "missing or ambiguous" }
     if !dry && !pass.admit(w.key, at: Date()) { return "opened later" }
     if !dry, let state = pass.finished[w.key] {
       if state == "aligned" && (w.desktop != slot.desktop || !near(w.rect, slot.target(snapshot.screen))) {
@@ -242,6 +257,7 @@ func restore(_ fallback: [Slot], dry: Bool) throws -> Bool {
     }
     if w.desktop != slot.desktop {
       if dry { return "would move" }
+      if pinMap.boundIDs.contains(w.id) { return "pin pending" }
       guard pass.requested.insert(w.key).inserted,
         requestMove(w.id, UInt64(snapshot.ids[slot.desktop - 1])) == 1
       else { return "move pending or unavailable" }
@@ -320,6 +336,7 @@ func watch(_ saved: [Slot]) {
   for delay in [1, 4, 15, 45] {
     DispatchQueue.main.asyncAfter(deadline: .now() + Double(delay)) { apply() }
   }
+  Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in pollPins() }
   app.run()
 }
 func selfTest() throws {
@@ -337,6 +354,22 @@ func selfTest() throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: folder) }
+  let pins = folder.appendingPathComponent("pins.json")
+  let original = folder.appendingPathComponent("original")
+  try Data("[]".utf8).write(to: original)
+  func rejectPins() {
+    do { _ = try loadPins(from: pins); preconditionFailure("Unsafe pins accepted") }
+    catch is Failure {} catch { preconditionFailure("Unexpected pin error") }
+  }
+  let fs = FileManager.default
+  try fs.createSymbolicLink(at: pins, withDestinationURL: original)
+  rejectPins()
+  try fs.removeItem(at: original)
+  rejectPins()
+  try fs.removeItem(at: pins)
+  try Data("[]".utf8).write(to: pins)
+  try fs.setAttributes([.posixPermissions: 0o644], ofItemAtPath: pins.path)
+  rejectPins()
   func width(_ display: Display) throws -> CGFloat {
     try selectLayout(display, fallback: [a], secure: true, folder: folder)[0].target(small).width
   }
@@ -405,12 +438,21 @@ func selfTest() throws {
 }
 func run() throws {
   umask(0o077)
+  if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--forget-pin" {
+    try editPin(remove: true, forget: CommandLine.arguments[2])
+    return
+  }
   guard CommandLine.arguments.count == 2 else {
-    throw Failure("Use --preview, --capture, --capture-display, --check, --authorize, --watch or --test.")
+    throw Failure("Use --pin, --unpin, --pins, --forget-pin ID, --preview, --capture, --capture-display, --check, --authorize, --watch or --test.")
   }
   let mode = CommandLine.arguments[1]
   switch mode {
-  case "--test": try selfTest()
+  case "--pin", "--unpin": try editPin(remove: mode == "--unpin")
+  case "--pins":
+    let pins = try loadPins()
+    if pins.isEmpty { print("No pinned browser windows.") }
+    for pin in pins { print(pin.label) }
+  case "--test": testPins(); try selfTest()
   case "--preview", "--capture", "--capture-display":
     let s = try scan()
     let slots = s.windows.map {
