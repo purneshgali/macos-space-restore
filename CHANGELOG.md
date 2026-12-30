@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.1
+
+- Wait for windows to settle after a display or desktop switch. Retry delayed resizes and give unchanged failures one more chance when revisiting a desktop.
+- Tested by switching between desktops on a Mac. A physical monitor reconnect remains unverified for this patch. Apps can still enforce minimum window sizes.
+
 ## 0.6.0
 
 - Skip the signing key prompt and helper restart when the verified installed app matches the incoming build.

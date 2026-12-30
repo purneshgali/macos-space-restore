@@ -192,7 +192,35 @@ struct Pass {
   var admitted = Set<String>()
   var finished = [String: String]()
   var requested = Set<String>()
-  private var attempts = [String: (original: CGRect, until: Date, count: Int)]()
+  private var attempts = [String: (original: CGRect, until: Date, count: Int, next: Date, visit: Int)]()
+  private var activeSpace: Int?
+  private var visit = 0
+  private(set) var settlingUntil = Date.distantPast
+  private var frames = [String: CGRect]()
+  private var retried = Set<String>()
+
+  // A Space can be reported active before its windows are accessible. Only
+  // start resizing after two matching samples on that Space.
+  mutating func observe(space: Int, windows: [Window]) -> [String: CGRect] {
+    if activeSpace != space {
+      activeSpace = space
+      frames.removeAll()
+      visit += 1
+      settlingUntil = Date().addingTimeInterval(5)
+    }
+    // A window can be missing from the first scan or leave mid-retry.
+    for w in windows {
+      guard let attempt = attempts[w.key], attempt.visit != visit,
+        finished[w.key] == nil || finished[w.key] == "size constrained or unavailable",
+        near(attempt.original, w.rect), retried.insert(w.key).inserted else { continue }
+      finished[w.key] = nil
+      attempts[w.key] = nil
+    }
+    let previous = frames
+    frames = [:]
+    for w in windows { frames[w.key] = w.rect }
+    return previous
+  }
 
   // AX success only acknowledges a request. Verify on a fresh screen scan.
   mutating func adjust(_ w: Window, target: CGRect, at now: Date, send: () -> Bool) -> String {
@@ -201,16 +229,18 @@ struct Pass {
       finished[key] = "aligned"
       return "aligned"
     }
-    var attempt = attempts[key] ?? (original: w.rect, until: now.addingTimeInterval(5), count: 0)
+    var attempt = attempts[key] ?? (original: w.rect, until: now.addingTimeInterval(15), count: 0, next: now, visit: visit)
     // Accept a partial move or resize, but leave a new user-selected frame alone.
     let moved = CGRect(origin: target.origin, size: attempt.original.size)
     let sized = CGRect(origin: attempt.original.origin, size: target.size)
     if ![attempt.original, moved, sized].contains(where: { near(w.rect, $0) }) {
       finished[key] = "changed after request"
-    } else if attempt.count >= 3 || now > attempt.until {
+    } else if attempt.count >= 6 || now > attempt.until {
       finished[key] = "size constrained or unavailable"
     }
     if let state = finished[key] { return state }
+    if now < attempt.next { return "waiting to retry" }
+    attempt.next = now.addingTimeInterval(Double(1 + attempt.count / 2))
     attempt.count += 1
     attempts[key] = attempt
     return send() ? "resize requested" : "resize unavailable"
@@ -246,11 +276,21 @@ func restore(_ fallback: [Slot], dry: Bool) throws -> Bool {
   }
   let pinMap = resolvePins(try loadPins(), snapshot)
   var verify = !dry && enforcePins(pinMap, snapshot)
+  let previous = dry ? [:] : pass.observe(space: snapshot.ids[snapshot.active - 1],
+    windows: snapshot.windows.filter { $0.desktop == snapshot.active })
+  let settling = !dry && Date() < pass.settlingUntil
   func outcome(_ slot: Slot) -> String {
-    guard let w = pinMap.window(slot, saved: saved, current: snapshot.windows) else { return "missing or ambiguous" }
+    guard let w = pinMap.window(slot, saved: saved, current: snapshot.windows) else {
+      if settling && slot.desktop == snapshot.active { verify = true }
+      return "missing or ambiguous"
+    }
     if !dry && !pass.admit(w.key, at: Date()) { return "opened later" }
     if !dry, let state = pass.finished[w.key] {
-      if state == "aligned" && (w.desktop != slot.desktop || !near(w.rect, slot.target(snapshot.screen))) {
+      if w.desktop == slot.desktop && near(w.rect, slot.target(snapshot.screen)) {
+        pass.finished[w.key] = "aligned"
+        return "aligned"
+      }
+      if state == "aligned" {
         return "changed after restore"
       }
       return state
@@ -266,15 +306,19 @@ func restore(_ fallback: [Slot], dry: Bool) throws -> Bool {
     let target = slot.target(snapshot.screen)
     if dry || snapshot.active != w.desktop {
       if near(w.rect, target) {
-        if !dry { pass.finished[w.key] = "aligned" }
         return "aligned"
       }
       return dry && snapshot.active == w.desktop ? "would resize" : "visit desktop to resize"
     }
-    return pass.adjust(w, target: target, at: Date()) {
-      verify = true
-      return resize(w, target, snapshot.screen)
+    guard let prior = previous[w.key], near(prior, w.rect) else {
+      if settling || previous[w.key] == nil { verify = true }
+      return "waiting for stable window"
     }
+    let result = pass.adjust(w, target: target, at: Date()) {
+      resize(w, target, snapshot.screen)
+    }
+    if pass.finished[w.key] == nil { verify = true }
+    return result
   }
   var summary = [String: Int]()
   let details = dry && ProcessInfo.processInfo.environment["SPACE_RESTORE_DETAILS"] == "1"
@@ -429,11 +473,32 @@ func selfTest() throws {
   precondition(adjust(CGRect(origin: goal.origin, size: b.size), 1) == "resize requested")
   precondition(adjust(b.insetBy(dx: 10, dy: 10), 2) == "changed after request" && requests == 4)
   testPass = Pass()
-  for i in 0..<3 { precondition(adjust(b, Double(i)) == "resize requested") }
-  precondition(adjust(b, 3) == "size constrained or unavailable" && requests == 7)
+  // An app can acknowledge requests while its Space is still transitioning.
+  precondition(testPass.observe(space: 1, windows: [first]).isEmpty)
+  precondition(testPass.observe(space: 1, windows: [first])[first.key] == b)
+  for i in [0, 1, 2, 4] { precondition(adjust(b, Double(i)) == "resize requested") }
+  precondition(adjust(b, 5) == "waiting to retry")
+  precondition(adjust(b, 6) == "resize requested")
+  precondition(adjust(goal, 7) == "aligned" && requests == 9)
+  testPass = Pass()
+  for i in [0, 1, 2, 4, 6, 9] { precondition(adjust(b, Double(i)) == "resize requested") }
+  precondition(adjust(b, 10) == "size constrained or unavailable" && requests == 15)
+  _ = testPass.observe(space: 2, windows: [])
+  _ = testPass.observe(space: 1, windows: [])
+  precondition(testPass.observe(space: 1, windows: [first]).isEmpty)
+  precondition(testPass.finished[first.key] == nil)
+  precondition(adjust(b, 30) == "resize requested")
+  precondition(adjust(goal, 31) == "aligned")
+  _ = testPass.observe(space: 2, windows: [])
+  _ = testPass.observe(space: 1, windows: [first])
+  precondition(testPass.finished[first.key] == "aligned")
   testPass = Pass()
   precondition(adjust(b, 0) == "resize requested")
-  precondition(adjust(b, 6) == "size constrained or unavailable" && requests == 8)
+  precondition(adjust(b, 16) == "size constrained or unavailable" && requests == 17)
+  let manual = Window(id: first.id, pid: first.pid, bundle: a.bundle, desktop: 1, rect: goal.insetBy(dx: 8, dy: 0))
+  _ = testPass.observe(space: 2, windows: [])
+  _ = testPass.observe(space: 1, windows: [manual])
+  precondition(testPass.finished[first.key] == "size constrained or unavailable")
   print("Display selection, scaling, matching and restore tests passed.")
 }
 func run() throws {
